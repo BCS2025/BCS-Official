@@ -20,6 +20,7 @@ export default function BankTransferDetails({ orderId, receipt }) {
             </> : <>
                 <p>銀行：<strong>{result.bank}</strong></p>
                 <p>銀行帳號：<strong className="font-mono">{result.account}</strong></p>
+                {result.accountName && <p>戶名：<strong>{result.accountName}</strong></p>}
             </>}
         </div>
     );

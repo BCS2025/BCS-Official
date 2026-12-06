@@ -21,7 +21,8 @@ export default async function handler(req, res) {
         const bank = process.env.PAYMENT_BANK_NAME || process.env.VITE_PAYMENT_BANK_NAME;
         const account = process.env.PAYMENT_ACCOUNT || process.env.VITE_PAYMENT_ACCOUNT;
         if (!bank?.trim() || !account?.trim()) throw new Error('Missing transfer configuration');
-        return res.status(200).json({ bank: bank.trim(), account: account.trim() });
+        const accountName = (process.env.PAYMENT_ACCOUNT_NAME || process.env.VITE_PAYMENT_ACCOUNT_NAME || '').trim();
+        return res.status(200).json({ bank: bank.trim(), account: account.trim(), ...(accountName ? { accountName } : {}) });
     } catch {
         return res.status(503).json({ error: '請稍後再試，或透過官方 LINE 取得匯款資訊。' });
     }

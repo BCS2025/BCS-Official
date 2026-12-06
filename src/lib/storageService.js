@@ -37,5 +37,13 @@ export async function uploadFile(file) {
 }
 
 export async function uploadPublicImage(file) {
-    return uploadFile(await preparePublicImage(file));
+    let prepared = file;
+    try {
+        prepared = await preparePublicImage(file);
+    } catch (error) {
+        // metadata 剝除是 best-effort：少數特殊 JPEG（trailing bytes 等）會解析失敗，
+        // 此時改用原檔上傳，不讓整個上傳流程失敗。
+        console.warn('preparePublicImage failed, uploading original file:', error);
+    }
+    return uploadFile(prepared);
 }

@@ -20,7 +20,7 @@ export async function getBankTransferInfo(orderId, receipt, signal) {
     if (!res.ok) throw new Error('匯款資訊暫時無法讀取');
     const info = await res.json();
     if (!info.bank || !info.account) throw new Error('匯款資料不完整');
-    return { bank: info.bank, account: info.account };
+    return { bank: info.bank, account: info.account, accountName: info.accountName || null };
 }
 
 /**

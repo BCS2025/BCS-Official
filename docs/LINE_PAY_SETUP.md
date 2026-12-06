@@ -29,9 +29,11 @@
 | `LINE_PAY_CHANNEL_SECRET` | Production + Preview + Development | LINE Pay Channel Secret（**機密，勿外流**）|
 | `LINE_PAY_API_BASE` | 測試先填 `https://sandbox-api-pay.line.me`；正式改 `https://api-pay.line.me` | API 基底網址 |
 | `VITE_SITE_URL` | Production 填正式網址，Preview 可填 Vercel 預覽網址 | LINE Pay redirect 回跳用 |
-| `VITE_PAYMENT_BANK_NAME` | All | 轉帳銀行名稱（例：`中華郵政 (700)`）|
-| `VITE_PAYMENT_ACCOUNT` | All | 轉帳帳號 |
-| `VITE_PAYMENT_ACCOUNT_NAME` | All | 戶名 |
+| `PAYMENT_BANK_NAME` | All | 轉帳銀行名稱（例：`中華郵政 (700)`）。server-only，由 `/api/payment/bank-transfer` 讀取 |
+| `PAYMENT_ACCOUNT` | All | 轉帳帳號。server-only |
+| `PAYMENT_ACCOUNT_NAME` | All | 戶名。server-only，只回傳給持有效訂單憑證的客戶 |
+
+> 匯款資訊已改由後端 API 提供（不再打包進前端 bundle）。舊的 `VITE_PAYMENT_BANK_NAME` / `VITE_PAYMENT_ACCOUNT` / `VITE_PAYMENT_ACCOUNT_NAME` 仍可作為後援讀取，但建議改設上面三個 server-only 變數後移除舊變數。
 
 設定完後**必須重新部署一次**才會生效。
 
