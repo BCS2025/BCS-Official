@@ -19,12 +19,19 @@ function tradeDateNow() {
     return `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 }
 
+// 綠界 RtnCode=10500038：GoodsName 禁用 ^ ' ` ! @ # % & * + \ " < > ｜ | _ [ ]
+const GOODS_NAME_FORBIDDEN = /[\^'`!@#%&*+\\"<>|｜_\[\]\u0000-\u001f]/g;
+
+function sanitizeGoodsName(text) {
+    return String(text).replace(GOODS_NAME_FORBIDDEN, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function buildGoodsName(items) {
     if (!Array.isArray(items) || !items.length) return '比創空間商品';
     const first = items[0]?.productName || items[0]?.productId || '商品';
     const extra = items.length > 1 ? `等${items.length}件` : '';
-    const full = String(first) + extra;
-    return full.slice(0, 50);
+    const full = sanitizeGoodsName(String(first) + extra);
+    return (full || '比創空間商品').slice(0, 50);
 }
 
 function shortMerchantTradeNo(orderId) {
