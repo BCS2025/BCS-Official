@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom';
-import { Instagram, MessageCircle, MapPin } from 'lucide-react';
+import { Instagram, MessageCircle, MapPin, Mail } from 'lucide-react';
+
+const CONTACT_EMAIL = 'bc2024space@gmail.com';
 
 const BRAND_LINKS = [
     {
@@ -74,6 +76,13 @@ export default function Footer() {
                                 <Instagram size={16} />
                                 IG @sr2026space
                             </a>
+                            <a
+                                href={`mailto:${CONTACT_EMAIL}`}
+                                className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold bg-white/10 hover:bg-white/20 transition-colors text-gray-300 hover:text-white"
+                            >
+                                <Mail size={16} />
+                                {CONTACT_EMAIL}
+                            </a>
                         </div>
                     </div>
 
@@ -113,6 +122,13 @@ export default function Footer() {
                                 <MessageCircle size={13} />
                                 聯絡請透過 LINE 加好友或 IG DM
                             </span>
+                            <a
+                                href={`mailto:${CONTACT_EMAIL}`}
+                                className="flex items-center gap-1.5 hover:text-white transition-colors"
+                            >
+                                <Mail size={13} />
+                                客服信箱：{CONTACT_EMAIL}
+                            </a>
                             <span className="flex items-center gap-1.5">
                                 <MapPin size={13} />
                                 台南市永康區新興街 34 巷 2 號
