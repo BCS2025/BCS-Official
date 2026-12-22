@@ -18,6 +18,26 @@ async function fetchDynamicRoutes(env) {
   return fetchPublicRoutes(createClient(url, key))
 }
 
+// 市集點單（public/market/ 靜態頁）需要的 Supabase 公開設定：build 時輸出 market/config.js
+function marketConfigPlugin(env) {
+  const source = () => `window.MARKET_CONFIG = ${JSON.stringify({
+    url: env.VITE_SUPABASE_URL || '',
+    key: env.VITE_SUPABASE_ANON_KEY || '',
+  })};\n`
+  return {
+    name: 'market-config',
+    configureServer(server) {
+      server.middlewares.use('/market/config.js', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8')
+        res.end(source())
+      })
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'market/config.js', source: source() })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(async ({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -53,6 +73,7 @@ export default defineConfig(async ({ mode, command }) => {
     envPrefix: ['VITE_SUPABASE_', 'VITE_SITE_', 'VITE_GAS_', 'VITE_LOGISTICS_', 'VITE_GA', 'VITE_BCS_', 'VITE_SEO_'],
     plugins: [
       react(),
+      marketConfigPlugin(serverEnv),
       sitemapPlugin(sitemapRoutes),
       ...(isBuild
         ? [
