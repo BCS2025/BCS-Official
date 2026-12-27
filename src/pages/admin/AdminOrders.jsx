@@ -59,13 +59,16 @@ export const AdminOrders = () => {
     const updateOrderStatus = async (orderId, newStatus) => {
         if (!confirm(`確定將訂單狀態更改為 ${newStatus} 嗎？`)) return;
 
-        const timestampField = `${newStatus}_at`; // e.g., paid_at, shipped_at
-        const updates = {
-            status: newStatus,
-            // Only update timestamp if it's a completing action regarding that status
-            // But usually we just want to know when it entered that status.
-            [timestampField]: new Date().toISOString()
+        // orders 表只有這幾個狀態時間欄位（沒有 pending_at，寫入會被 Supabase 拒絕）
+        const STATUS_TIMESTAMP_COLUMNS = {
+            paid: 'paid_at',
+            shipped: 'shipped_at',
+            completed: 'completed_at',
+            cancelled: 'cancelled_at',
         };
+        const updates = { status: newStatus };
+        const timestampField = STATUS_TIMESTAMP_COLUMNS[newStatus];
+        if (timestampField) updates[timestampField] = new Date().toISOString();
 
         let updatedOrder = null;
         try {

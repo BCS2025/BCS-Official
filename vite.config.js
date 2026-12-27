@@ -23,19 +23,23 @@ export default defineConfig(async ({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const serverEnv = { ...env, ...process.env }
   const isBuild = command === 'build'
+  // Vercel 預覽部署（PR / 分支）不是正式發佈：不抓正式商品目錄、不預渲染，
+  // 只產出一般 SPA，讓 PR 能正常預覽。正式部署仍套用下列所有檢查。
+  const isPreviewDeploy = process.env.VERCEL_ENV === 'preview'
+  const isRelease = isBuild && !isPreviewDeploy
   const skipPrerender = process.env.SKIP_PRERENDER === 'true'
-  if (isBuild && skipPrerender) throw new Error('Release builds require complete prerendering')
-  if (isBuild && (serverEnv.BCS_ENV === 'staging' || serverEnv.VITE_BCS_ENV === 'staging')) throw new Error('Release build requires production configuration')
+  if (isRelease && skipPrerender) throw new Error('Release builds require complete prerendering')
+  if (isRelease && (serverEnv.BCS_ENV === 'staging' || serverEnv.VITE_BCS_ENV === 'staging')) throw new Error('Release build requires production configuration')
   const isServerlessBuild = !!process.env.VERCEL
 
-  const sitemapRoutes = isBuild ? await fetchDynamicRoutes(serverEnv) : []
+  const sitemapRoutes = isRelease ? await fetchDynamicRoutes(serverEnv) : []
   // Cart gets its own noindex HTML instead of falling back to the prerendered homepage.
   const prerenderRoutes = [...new Set([...sitemapRoutes, ...NOINDEX_PRERENDER_ROUTES])]
 
   // 在 Vercel 的 serverless Linux 容器（缺 libnspr4 等系統函式庫）改用 @sparticuz/chromium，
   // 它自帶一份完整的 Chromium binary + 必要 shared libs。本機 build 仍用 puppeteer 預設 Chrome。
   let serverlessLaunchOptions = null
-  if (isBuild && isServerlessBuild) {
+  if (isRelease && isServerlessBuild) {
     const { default: chromium } = await import('@sparticuz/chromium')
     serverlessLaunchOptions = {
       args: chromium.args,
@@ -45,7 +49,7 @@ export default defineConfig(async ({ mode, command }) => {
     console.log('[prerender] using @sparticuz/chromium for serverless build')
   }
 
-  if (isBuild) {
+  if (isRelease) {
     console.log(`[prerender] routes to prerender: ${prerenderRoutes.length}（其中 sitemap: ${sitemapRoutes.length}）`)
   }
 
@@ -53,8 +57,8 @@ export default defineConfig(async ({ mode, command }) => {
     envPrefix: ['VITE_SUPABASE_', 'VITE_SITE_', 'VITE_GAS_', 'VITE_LOGISTICS_', 'VITE_GA', 'VITE_BCS_', 'VITE_SEO_'],
     plugins: [
       react(),
-      sitemapPlugin(sitemapRoutes),
-      ...(isBuild
+      sitemapPlugin(sitemapRoutes, { isolated: isPreviewDeploy }),
+      ...(isRelease
         ? [
             prerender({
               routes: prerenderRoutes,

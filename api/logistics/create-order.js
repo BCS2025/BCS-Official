@@ -28,6 +28,21 @@ export default async function handler(req, res) {
     } catch (err) {
         console.error('[logistics/create-order] 失敗：', err);
         const ecpay = err.ecpay || null;
+        try {
+            await getSupabaseAdmin().from('notification_failures').insert([{
+                context: 'logistics_create_failed',
+                payload: {
+                    orderId,
+                    error: err.message,
+                    ecpay,
+                    source: 'admin_create_order',
+                    at: new Date().toISOString(),
+                },
+                failed_at: new Date().toISOString(),
+            }]);
+        } catch (dbErr) {
+            console.error('[logistics/create-order] notification_failures 寫入也失敗：', dbErr.message);
+        }
         return res.status(ecpay ? 502 : 500).json({
             error: err.message || '建立物流單失敗',
             ecpay,
