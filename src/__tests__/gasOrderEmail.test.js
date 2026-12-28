@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 // google_script_v2.js 是整份貼到 Google Apps Script 執行的腳本。
-// 這裡用只含 GAS 服務替身的沙盒載入它，驗證訂單確認信的匯款資訊行為。
+// 這裡用只含 GAS 服務替身的沙盒載入它，驗證訂單確認信的匯款資訊行為與課程報名通知。
 const source = fs.readFileSync(fileURLToPath(new URL('../../google_script_v2.js', import.meta.url)), 'utf8');
 
 const LINE_PUSH_URL = 'https://api.line.me/v2/bot/message/push';
@@ -21,7 +21,7 @@ function httpResponse(status, body = '', headers = {}) {
     };
 }
 
-function loadGas({ respond, properties = {} } = {}) {
+function loadGas({ respond, properties = {}, ownerEmail = 'owner@example.com' } = {}) {
     const mails = [];
     const linePushes = [];
     const bankRequests = [];
@@ -32,6 +32,7 @@ function loadGas({ respond, properties = {} } = {}) {
         PropertiesService: { getScriptProperties: () => ({ getProperty: key => props[key] ?? null }) },
         ContentService: { createTextOutput: text => ({ text }) },
         MailApp: { sendEmail: mail => mails.push(mail) },
+        Session: { getEffectiveUser: () => ({ getEmail: () => ownerEmail }) },
         Utilities: { formatDate: () => '2026/12/27 12:00' },
         UrlFetchApp: {
             fetch(url, options) {
@@ -301,5 +302,194 @@ describe('testBankInfoConnection（部署後自我檢查）', () => {
             receipt: '00000000-0000-4000-8000-000000000000',
             email: 'connection-test@example.invalid',
         });
+    });
+});
+
+// 與 src/lib/registrationService.js 送出的內容一致
+function registration(overrides = {}) {
+    return {
+        type: 'registration',
+        courseTitle: '壓克力小夜燈實作',
+        courseDate: '2026/11/28（六）15:30',
+        parentName: '陳媽媽',
+        phone: '0912345678',
+        email: 'parent@example.com',
+        childAge: 8,
+        note: '小朋友第一次參加',
+        ...overrides,
+    };
+}
+
+describe('課程報名通知（type: registration）', () => {
+    const ADMIN = { ADMIN_EMAIL: 'admin@example.com' };
+    const FIELDS = ['壓克力小夜燈實作', '2026/11/28（六）15:30', '陳媽媽', '0912345678', 'parent@example.com', '8 歲', '小朋友第一次參加'];
+
+    it('發出管理員 LINE Flex 與管理員 Email，不會被當成新訂單處理', () => {
+        const gas = loadGas({ properties: ADMIN });
+        expect(gas.post(registration())).toEqual({ status: 'success', type: 'registration' });
+
+        expect(gas.linePushes).toHaveLength(1);
+        expect(gas.linePushes[0].to).toBe('admin');
+        const [flex] = gas.linePushes[0].messages;
+        expect(gas.linePushes[0].messages).toHaveLength(1);
+        expect(flex.type).toBe('flex');
+        expect(flex.altText).toBe('🎓 新課程報名：壓克力小夜燈實作 / 陳媽媽');
+        const flexText = JSON.stringify(flex.contents);
+        expect(flexText).toContain('創客世界 課程報名');
+        for (const field of FIELDS) expect(flexText).toContain(field);
+
+        const adminMail = gas.mails.find(mail => mail.to === 'admin@example.com');
+        expect(adminMail.subject).toBe('【BCS 創客世界】新課程報名：壓克力小夜燈實作 - 陳媽媽');
+        for (const field of FIELDS) expect(adminMail.htmlBody).toContain(field);
+
+        // 不走訂單流程：不查匯款資訊、不發「沒有附上匯款帳號」提醒
+        expect(gas.bankRequests).toHaveLength(0);
+        expect(gas.alerts()).toEqual([]);
+    });
+
+    it('有留 Email 時寄家長確認信，連結為創客世界官方 LINE', () => {
+        const gas = loadGas({ properties: ADMIN });
+        gas.post(registration());
+
+        expect(gas.mails.map(mail => mail.to).sort()).toEqual(['admin@example.com', 'parent@example.com']);
+        const parentMail = gas.mails.find(mail => mail.to === 'parent@example.com');
+        expect(parentMail.subject).toBe('【比創空間 創客世界】報名確認 - 壓克力小夜燈實作');
+        const html = parentMail.htmlBody;
+        for (const field of ['陳媽媽', '壓克力小夜燈實作', '2026/11/28（六）15:30', '8 歲']) expect(html).toContain(field);
+        expect(html).toContain('<a href="https://lin.ee/vt7kVvG">LINE 聯繫我們</a>');
+        expect(html).not.toContain('https://lin.ee/ax9WURy');
+        expect(html).not.toContain('匯款');
+    });
+
+    it.each([
+        ['null（前端未填時送出的值）', null],
+        ['空字串', ''],
+        ['未帶欄位', undefined],
+    ])('沒有留 Email（%s）時不寄家長確認信', (_name, email) => {
+        const gas = loadGas({ properties: ADMIN });
+        expect(gas.post(registration({ email }))).toEqual({ status: 'success', type: 'registration' });
+
+        expect(gas.mails.map(mail => mail.to)).toEqual(['admin@example.com']);
+        expect(gas.mails[0].htmlBody).not.toContain('Email：');
+        expect(gas.linePushes).toHaveLength(1);
+        expect(JSON.stringify(gas.linePushes[0].messages)).not.toContain('"Email"');
+    });
+
+    it('未設定 ADMIN_EMAIL 時，管理員信寄到腳本擁有者信箱', () => {
+        const gas = loadGas();
+        gas.post(registration({ email: null }));
+        expect(gas.mails.map(mail => mail.to)).toEqual(['owner@example.com']);
+    });
+
+    it('取不到管理員信箱時略過管理員信，LINE 與家長確認信照常', () => {
+        const gas = loadGas({ ownerEmail: '' });
+        expect(gas.post(registration())).toEqual({ status: 'success', type: 'registration' });
+        expect(gas.mails.map(mail => mail.to)).toEqual(['parent@example.com']);
+        expect(gas.linePushes).toHaveLength(1);
+    });
+
+    it('選填欄位未填時不顯示該列，也不出現 undefined／null', () => {
+        const gas = loadGas({ properties: ADMIN });
+        gas.post(registration({ courseDate: undefined, email: null, childAge: null, note: null }));
+
+        const texts = [gas.mails[0].htmlBody, JSON.stringify(gas.linePushes[0].messages)];
+        for (const text of texts) {
+            expect(text).toContain('壓克力小夜燈實作');
+            for (const absent of ['undefined', 'null', '日期', '孩童年齡', '備註']) expect(text).not.toContain(absent);
+        }
+    });
+
+    it('報名資料會做 HTML 跳脫，無法在信中插入連結或假資訊', () => {
+        const gas = loadGas({ properties: ADMIN });
+        gas.post(registration({
+            courseTitle: '課程<script>x</script>',
+            courseDate: '<u>明天</u>',
+            parentName: '<b>請改匯 000-111</b>',
+            phone: '09<i>12',
+            childAge: '<s>8</s>',
+            note: '<a href="https://evil.example">點我</a> & more',
+        }));
+
+        expect(gas.mails).toHaveLength(2);
+        for (const mail of gas.mails) {
+            const html = mail.htmlBody;
+            for (const raw of ['<script>', '<u>明天', '<b>請改匯', '<s>8', '09<i>', 'href="https://evil.example"']) {
+                expect(html).not.toContain(raw);
+            }
+            expect(html).toContain('&lt;b&gt;請改匯 000-111&lt;/b&gt;');
+            expect(html).toContain('課程&lt;script&gt;x&lt;/script&gt;');
+        }
+        const adminMail = gas.mails.find(mail => mail.to === 'admin@example.com');
+        expect(adminMail.htmlBody).toContain('&lt;a href=&quot;https://evil.example&quot;&gt;點我&lt;/a&gt; &amp; more');
+    });
+
+    // webhook 是公開網址：收件信箱只接受單一地址，避免一次請求寄給多人
+    it.each([
+        ['逗號分隔的多個地址', 'a@example.com,b@example.com'],
+        ['分號分隔的多個地址', 'a@example.com; b@example.com'],
+        ['空白分隔的多個地址', 'a@example.com b@example.com'],
+        ['含顯示名稱的地址', '陳媽媽 <a@example.com>'],
+        ['夾帶換行的地址', 'a@example.com\nbcc: b@example.com'],
+        ['不是信箱的字串', 'not-an-email'],
+        ['非字串', ['a@example.com', 'b@example.com']],
+        ['超過長度上限', 'a'.repeat(250) + '@example.com'],
+    ])('收件信箱不是單一地址（%s）時不寄家長確認信，管理員通知照常', (_name, email) => {
+        const gas = loadGas({ properties: ADMIN });
+        expect(gas.post(registration({ email }))).toEqual({ status: 'success', type: 'registration' });
+        expect(gas.mails.map(mail => mail.to)).toEqual(['admin@example.com']);
+        expect(gas.linePushes).toHaveLength(1);
+    });
+
+    it('收件信箱前後的空白會去除後再寄出', () => {
+        const gas = loadGas({ properties: ADMIN });
+        gas.post(registration({ email: '  parent@example.com ' }));
+        expect(gas.mails.map(mail => mail.to).sort()).toEqual(['admin@example.com', 'parent@example.com']);
+    });
+
+    it('超長欄位會截斷，換行不會進入信件主旨', () => {
+        const gas = loadGas({ properties: ADMIN });
+        gas.post(registration({
+            courseTitle: '課程\r\nBcc: victim@example.com ' + '長'.repeat(1000),
+            parentName: '名'.repeat(1000),
+            note: '第一行\n第二行' + '註'.repeat(5000),
+        }));
+
+        expect(gas.mails).toHaveLength(2);
+        for (const mail of gas.mails) {
+            expect(mail.subject).not.toMatch(/[\r\n]/);
+            expect(mail.subject.length).toBeLessThan(350);
+            expect(mail.htmlBody.length).toBeLessThan(4000);
+        }
+        const [flex] = gas.linePushes[0].messages;
+        expect(flex.altText.length).toBeLessThanOrEqual(400);
+        // 備註是多行欄位，換行予以保留
+        expect(JSON.stringify(flex)).toContain('第一行\\n第二行');
+    });
+
+    it('截斷時不會把表情符號切成半個', () => {
+        const gas = loadGas({ properties: ADMIN });
+        gas.post(registration({ parentName: '😀'.repeat(150), email: null }));
+        const altText = gas.linePushes[0].messages[0].altText;
+        expect(altText.endsWith('😀'.repeat(100) + '…')).toBe(true);
+        expect(altText.isWellFormed ? altText.isWellFormed() : true).toBe(true);
+    });
+
+    it('LINE 推播失敗時，管理員信與家長確認信仍會寄出', () => {
+        const gas = loadGas({ properties: ADMIN });
+        gas.sandbox.UrlFetchApp.fetch = () => { throw new Error('LINE down'); };
+        expect(gas.post(registration())).toEqual({ status: 'success', type: 'registration' });
+        expect(gas.mails.map(mail => mail.to).sort()).toEqual(['admin@example.com', 'parent@example.com']);
+    });
+
+    it('管理員信寄送失敗時，家長確認信仍會寄出', () => {
+        const gas = loadGas({ properties: ADMIN });
+        const deliver = gas.sandbox.MailApp.sendEmail;
+        gas.sandbox.MailApp.sendEmail = mail => {
+            if (mail.to === 'admin@example.com') throw new Error('quota exceeded');
+            deliver(mail);
+        };
+        expect(gas.post(registration())).toEqual({ status: 'success', type: 'registration' });
+        expect(gas.mails.map(mail => mail.to)).toEqual(['parent@example.com']);
+        expect(gas.linePushes).toHaveLength(1);
     });
 });
