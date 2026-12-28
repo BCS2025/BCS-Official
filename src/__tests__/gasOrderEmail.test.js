@@ -423,6 +423,57 @@ describe('課程報名通知（type: registration）', () => {
         expect(adminMail.htmlBody).toContain('&lt;a href=&quot;https://evil.example&quot;&gt;點我&lt;/a&gt; &amp; more');
     });
 
+    // webhook 是公開網址：收件信箱只接受單一地址，避免一次請求寄給多人
+    it.each([
+        ['逗號分隔的多個地址', 'a@example.com,b@example.com'],
+        ['分號分隔的多個地址', 'a@example.com; b@example.com'],
+        ['空白分隔的多個地址', 'a@example.com b@example.com'],
+        ['含顯示名稱的地址', '陳媽媽 <a@example.com>'],
+        ['夾帶換行的地址', 'a@example.com\nbcc: b@example.com'],
+        ['不是信箱的字串', 'not-an-email'],
+        ['非字串', ['a@example.com', 'b@example.com']],
+        ['超過長度上限', 'a'.repeat(250) + '@example.com'],
+    ])('收件信箱不是單一地址（%s）時不寄家長確認信，管理員通知照常', (_name, email) => {
+        const gas = loadGas({ properties: ADMIN });
+        expect(gas.post(registration({ email }))).toEqual({ status: 'success', type: 'registration' });
+        expect(gas.mails.map(mail => mail.to)).toEqual(['admin@example.com']);
+        expect(gas.linePushes).toHaveLength(1);
+    });
+
+    it('收件信箱前後的空白會去除後再寄出', () => {
+        const gas = loadGas({ properties: ADMIN });
+        gas.post(registration({ email: '  parent@example.com ' }));
+        expect(gas.mails.map(mail => mail.to).sort()).toEqual(['admin@example.com', 'parent@example.com']);
+    });
+
+    it('超長欄位會截斷，換行不會進入信件主旨', () => {
+        const gas = loadGas({ properties: ADMIN });
+        gas.post(registration({
+            courseTitle: '課程\r\nBcc: victim@example.com ' + '長'.repeat(1000),
+            parentName: '名'.repeat(1000),
+            note: '第一行\n第二行' + '註'.repeat(5000),
+        }));
+
+        expect(gas.mails).toHaveLength(2);
+        for (const mail of gas.mails) {
+            expect(mail.subject).not.toMatch(/[\r\n]/);
+            expect(mail.subject.length).toBeLessThan(350);
+            expect(mail.htmlBody.length).toBeLessThan(4000);
+        }
+        const [flex] = gas.linePushes[0].messages;
+        expect(flex.altText.length).toBeLessThanOrEqual(400);
+        // 備註是多行欄位，換行予以保留
+        expect(JSON.stringify(flex)).toContain('第一行\\n第二行');
+    });
+
+    it('截斷時不會把表情符號切成半個', () => {
+        const gas = loadGas({ properties: ADMIN });
+        gas.post(registration({ parentName: '😀'.repeat(150), email: null }));
+        const altText = gas.linePushes[0].messages[0].altText;
+        expect(altText.endsWith('😀'.repeat(100) + '…')).toBe(true);
+        expect(altText.isWellFormed ? altText.isWellFormed() : true).toBe(true);
+    });
+
     it('LINE 推播失敗時，管理員信與家長確認信仍會寄出', () => {
         const gas = loadGas({ properties: ADMIN });
         gas.sandbox.UrlFetchApp.fetch = () => { throw new Error('LINE down'); };

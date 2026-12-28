@@ -345,9 +345,12 @@ function doPost(e) {
 
         // --- CASE 7: COURSE REGISTRATION (創客世界課程報名) ---
         if (data.type === 'registration') {
+            // 這個 webhook 是公開網址，通知內容不可信：先限制欄位長度，收件信箱只接受單一地址
+            const reg = normalizeRegistration(data);
+
             // 1. Admin LINE Flex 通知（主要：與訂單/詢問同一個管理員通知管道）
             try {
-                const regFlex = createRegistrationFlex(data);
+                const regFlex = createRegistrationFlex(reg);
                 sendLineMessagingApi(CHANNEL_TOKEN, USER_ID, [regFlex]);
             } catch (err) {
                 console.error("Registration Line Error:", err);
@@ -355,15 +358,15 @@ function doPost(e) {
 
             // 2. Admin Email 通知（備援：LINE 沒看到也會有一封信）
             try {
-                sendRegistrationAdminEmail(data);
+                sendRegistrationAdminEmail(reg);
             } catch (err) {
                 console.error("Registration Admin Email Error:", err);
             }
 
             // 3. 家長報名確認信（若有留 email；不需要可刪除此區塊）
-            if (data.email) {
+            if (reg.email) {
                 try {
-                    sendRegistrationConfirmEmail(data);
+                    sendRegistrationConfirmEmail(reg);
                 } catch (err) {
                     console.error("Registration Confirm Email Error:", err);
                 }
@@ -1254,6 +1257,43 @@ function getAdminEmail() {
     } catch (_) {
         return '';
     }
+}
+
+// --- HELPER: 課程報名通知的輸入整理 ---
+// 這個 webhook 是公開網址，任何人都能送出 registration 通知，所以：
+// - 收件信箱只接受「單一」地址（含逗號、分號、空白、角括號者一律視為未填），避免一次請求寄給多人；
+// - 文字欄位限制長度，避免超長內容塞進信件與 LINE 訊息；
+// - 除備註外一律壓成單行，避免換行字元進入信件主旨。
+const REGISTRATION_EMAIL_FORMAT = /^[^\s@,;:<>()\[\]\\"']+@[^\s@,;:<>()\[\]\\"']+\.[^\s@,;:<>()\[\]\\"']+$/;
+const REGISTRATION_EMAIL_MAX = 254;
+
+function normalizeRegistrationEmail(value) {
+    if (typeof value !== 'string') return '';
+    const email = value.trim();
+    if (!email || email.length > REGISTRATION_EMAIL_MAX || !REGISTRATION_EMAIL_FORMAT.test(email)) return '';
+    return email;
+}
+
+function clipRegistrationText(value, max, keepLines) {
+    if (!value) return '';
+    let text = String(value);
+    text = keepLines ? text.trim() : text.replace(/\s+/g, ' ').trim();
+    if (text.length <= max) return text;
+    // 以字元（而非 UTF-16 單位）截斷，避免把表情符號切成半個
+    const chars = Array.from(text);
+    return chars.length > max ? chars.slice(0, max).join('') + '…' : text;
+}
+
+function normalizeRegistration(data) {
+    return {
+        courseTitle: clipRegistrationText(data.courseTitle, 200),
+        courseDate: clipRegistrationText(data.courseDate, 100),
+        parentName: clipRegistrationText(data.parentName, 100),
+        phone: clipRegistrationText(data.phone, 40),
+        email: normalizeRegistrationEmail(data.email),
+        childAge: clipRegistrationText(data.childAge, 20),
+        note: clipRegistrationText(data.note, 1000, true)
+    };
 }
 
 // --- HELPER: 課程報名 Admin Flex（創客世界 綠色主題）---
