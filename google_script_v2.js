@@ -19,7 +19,9 @@
     {BCS_BASE_URL}/api/payment/bank-transfer 查詢而來，來源是 Vercel 環境變數
     PAYMENT_BANK_NAME / PAYMENT_ACCOUNT / PAYMENT_ACCOUNT_NAME（與官網感謝頁同一來源）。
   - 要更換匯款帳號：只改 Vercel 環境變數，GAS 不用動。
-  - 查不到（官網異常、訂單憑證缺漏、帳號疑似佔位值）時：信件不顯示任何帳號，
+  - 這個 webhook 是公開網址，通知內容不能直接相信：查詢時會把收件信箱一併送給官網比對，
+    必須與訂單紀錄相符才會附上帳號；信中的金額也改用官網依訂單紀錄回傳的數字。
+  - 查不到（官網異常、訂單憑證缺漏、收件信箱與訂單不符、帳號疑似佔位值）時：信件不顯示任何帳號，
     改引導客人回下單完成頁或官方 LINE，並以 LINE 通知管理員。絕不顯示預設／假帳號。
   - 部署後可在編輯器執行 testBankInfoConnection() 確認 GAS 連得到官網。
 */
@@ -92,7 +94,10 @@ function isPlausibleBankAccount(account) {
 
 /**
  * 向官網查詢這筆訂單的匯款資訊。
- * 成功：{ ok: true, bank, account, accountName }
+ * 這個 webhook 是公開網址，通知內容（收件信箱、金額）不能直接相信，所以：
+ * - 把通知中的收件信箱一併送給官網比對，必須與訂單紀錄相符（官網回覆 recipientVerified）才算成功；
+ * - 金額採用官網依訂單紀錄回傳的 totalAmount，不採用通知自報的金額。
+ * 成功：{ ok: true, bank, account, accountName, totalAmount }
  * 失敗：{ ok: false, code, reason }（呼叫端不得顯示任何帳號）
  */
 function fetchBankTransferInfo(order) {
@@ -104,6 +109,11 @@ function fetchBankTransferInfo(order) {
     if (typeof receipt !== 'string' || !RECEIPT_FORMAT.test(receipt)) {
         return { ok: false, code: 'no_receipt', reason: '通知內容沒有訂單憑證（客人的瀏覽器可能還在使用舊版網頁）' };
     }
+    const rawEmail = order && order.customer && order.customer.email;
+    const email = typeof rawEmail === 'string' ? rawEmail.trim() : '';
+    if (!email) {
+        return { ok: false, code: 'no_email', reason: '通知內容沒有收件信箱' };
+    }
 
     const siteKey = siteHostKey(BCS_BASE_URL);
     if (!siteKey) {
@@ -111,7 +121,7 @@ function fetchBankTransferInfo(order) {
     }
 
     let url = BCS_BASE_URL.replace(/\/$/, '') + BANK_INFO_PATH;
-    const body = JSON.stringify({ orderId: orderId, receipt: receipt });
+    const body = JSON.stringify({ orderId: orderId, receipt: receipt, email: email });
 
     try {
         for (let hop = 0; hop <= BANK_INFO_MAX_REDIRECTS; hop++) {
@@ -136,6 +146,9 @@ function fetchBankTransferInfo(order) {
             if (status === 404) {
                 return { ok: false, code: 'not_found', reason: '官網查無這筆待轉帳訂單' };
             }
+            if (status === 403) {
+                return { ok: false, code: 'recipient_mismatch', reason: '通知中的收件信箱與訂單紀錄不符（這則通知可能不是由官網下單流程送出）' };
+            }
             if (status !== 200) {
                 return { ok: false, code: 'http', reason: '官網匯款資訊 API 回應 HTTP ' + status };
             }
@@ -151,7 +164,15 @@ function fetchBankTransferInfo(order) {
             if (!isPlausibleBankAccount(account)) {
                 return { ok: false, code: 'placeholder', reason: '官網回傳的帳號疑似測試／佔位值，已攔下（請檢查 Vercel 的 PAYMENT_ACCOUNT）' };
             }
-            return { ok: true, bank: bank, account: account, accountName: accountName };
+            // 官網必須明確回覆「收件信箱與訂單相符」；舊版官網 API 不會回這個欄位，一律視為未驗證
+            if (info.recipientVerified !== true) {
+                return { ok: false, code: 'unverified', reason: '官網沒有回覆「收件信箱已驗證」（官網可能尚未部署最新版）' };
+            }
+            const totalAmount = info.totalAmount;
+            if (typeof totalAmount !== 'number' || !isFinite(totalAmount) || totalAmount < 0) {
+                return { ok: false, code: 'bad_response', reason: '官網回傳的匯款資訊不完整（缺少訂單金額）' };
+            }
+            return { ok: true, bank: bank, account: account, accountName: accountName, totalAmount: totalAmount };
         }
         return { ok: false, code: 'redirect', reason: '官網轉址次數過多' };
     } catch (err) {
@@ -350,7 +371,9 @@ function doPost(e) {
                     type: 'text',
                     text: '⚠️ 訂單 ' + data.orderId + ' 的確認信「沒有附上匯款帳號」\n'
                         + '原因：' + bankInfo.reason + '\n'
-                        + '信中已改為引導客人回下單完成頁／官方 LINE 索取，請主動提供匯款資訊。'
+                        + (bankInfo.code === 'recipient_mismatch'
+                            ? '請先到後台核對這筆訂單，並以訂單紀錄上的聯絡方式聯繫客人，不要直接回覆通知中的信箱。'
+                            : '信中已改為引導客人回下單完成頁／官方 LINE 索取，請主動提供匯款資訊。')
                 }]);
             } catch (err) {
                 console.error("Bank Info Alert Error:", err);
@@ -488,6 +511,8 @@ function createFlexReceipt(order) {
 function sendCustomerEmail(order, paymentMethod, bankInfo) {
     const subject = `【BCS 訂單確認】${order.orderId} - 感謝您的訂購`;
     const paymentSectionHtml = buildPaymentSectionHtml(order, paymentMethod || resolvePaymentMethod(order), bankInfo);
+    // 附有匯款帳號的信，金額一律用官網依訂單紀錄回傳的數字，不用通知內容自報的金額
+    const displayTotal = (bankInfo && bankInfo.ok === true) ? bankInfo.totalAmount : order.totalAmount;
 
     let itemsHtml = order.items.map(item => {
         let details = [];
@@ -552,7 +577,7 @@ function sendCustomerEmail(order, paymentMethod, bankInfo) {
             ${itemsHtml}
             <tr>
               <td style="padding: 15px 0; font-weight: bold; font-size: 18px;">總金額</td>
-              <td style="padding: 15px 0; text-align: right; font-weight: bold; font-size: 18px; color: #e53e3e;">$${escapeHtml(order.totalAmount)}</td>
+              <td style="padding: 15px 0; text-align: right; font-weight: bold; font-size: 18px; color: #e53e3e;">$${escapeHtml(displayTotal)}</td>
             </tr>
           </table>
 
@@ -1193,7 +1218,8 @@ function sendLogisticsStatusEmail(data, milestone) {
 function testBankInfoConnection() {
     const result = fetchBankTransferInfo({
         orderId: 'ORD-000000',
-        receipt: '00000000-0000-4000-8000-000000000000'
+        receipt: '00000000-0000-4000-8000-000000000000',
+        customer: { email: 'connection-test@example.invalid' }
     });
     if (result.code === 'not_found') {
         Logger.log('✅ 連線正常：GAS 可以向 ' + BCS_BASE_URL + ' 查詢匯款資訊（測試訂單查無資料為正常結果）。');

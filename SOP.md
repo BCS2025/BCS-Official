@@ -208,7 +208,7 @@
 A：可能是 GAS Webhook 暫時異常。請直接到後台 `/admin/orders` 查看最新訂單。系統會在 GAS 失敗時記錄到資料庫，不會漏單。
 
 **Q：LINE 收到「訂單 ORD-xxxxxx 的確認信沒有附上匯款帳號」？**
-A：代表 GAS 寄確認信時沒能向官網查到匯款資訊，信中已改為請客人回下單完成頁或加 LINE 索取（不會顯示錯誤帳號）。請先主動用 LINE／Email 提供該客人匯款資訊，再依訊息中的「原因」排查：官網 API 異常、Vercel 的 `PAYMENT_BANK_NAME` / `PAYMENT_ACCOUNT` 未設定，或客人瀏覽器仍是舊版網頁。可在 GAS 編輯器執行 `testBankInfoConnection()` 確認 GAS 是否連得到官網。
+A：代表 GAS 寄確認信時沒能向官網查到匯款資訊，信中已改為請客人回下單完成頁或加 LINE 索取（不會顯示錯誤帳號）。請先主動用 LINE／Email 提供該客人匯款資訊，再依訊息中的「原因」排查：官網 API 異常、Vercel 的 `PAYMENT_BANK_NAME` / `PAYMENT_ACCOUNT` 未設定，或客人瀏覽器仍是舊版網頁。可在 GAS 編輯器執行 `testBankInfoConnection()` 確認 GAS 是否連得到官網。若原因是「收件信箱與訂單紀錄不符」，代表這則通知的信箱和資料庫裡的訂單對不上（可能不是官網下單流程送出的）：請先到後台核對該訂單，用訂單紀錄上的聯絡方式聯繫客人，不要直接回覆通知中的信箱。
 
 **Q：要更換匯款帳號？**
 A：只改 Vercel 環境變數 `PAYMENT_BANK_NAME` / `PAYMENT_ACCOUNT` / `PAYMENT_ACCOUNT_NAME` 並重新部署。感謝頁與確認信都讀這個來源；**不要**把帳號寫進 GAS 腳本。

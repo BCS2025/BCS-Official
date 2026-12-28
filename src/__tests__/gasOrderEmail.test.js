@@ -10,6 +10,8 @@ const source = fs.readFileSync(fileURLToPath(new URL('../../google_script_v2.js'
 const LINE_PUSH_URL = 'https://api.line.me/v2/bot/message/push';
 const RECEIPT = '887f6b32-ec2c-405d-9a5c-89ac65cf15e9';
 const BANK = { bank: '測試銀行 (999)', account: '9081-7263-5544', accountName: '測試戶名' };
+// 新版官網 API：收件信箱與訂單相符時才會回 recipientVerified，並附上資料庫中的訂單金額
+const VERIFIED = { ...BANK, recipientVerified: true, totalAmount: 2478 };
 
 function httpResponse(status, body = '', headers = {}) {
     return {
@@ -84,7 +86,7 @@ describe('訂單確認信：銀行轉帳', () => {
     it('以訂單編號＋憑證向官網查詢，並把查到的銀行、帳號、戶名寫進信件', () => {
         const gas = loadGas({
             properties: { BCS_BASE_URL: 'https://www.bcs.tw' },
-            respond: () => httpResponse(200, BANK),
+            respond: () => httpResponse(200, VERIFIED),
         });
         expect(gas.post(order())).toEqual({ status: 'success', id: 'ORD-123456' });
 
@@ -94,7 +96,7 @@ describe('訂單確認信：銀行轉帳', () => {
         expect(options.method).toBe('post');
         expect(options.contentType).toBe('application/json');
         expect(options.followRedirects).toBe(false);
-        expect(JSON.parse(options.payload)).toEqual({ orderId: 'ORD-123456', receipt: RECEIPT });
+        expect(JSON.parse(options.payload)).toEqual({ orderId: 'ORD-123456', receipt: RECEIPT, email: 'customer@example.com' });
 
         expect(gas.mails).toHaveLength(1);
         expect(gas.mails[0].to).toBe('customer@example.com');
@@ -107,7 +109,7 @@ describe('訂單確認信：銀行轉帳', () => {
     });
 
     it('未設定戶名時不顯示戶名欄', () => {
-        const gas = loadGas({ respond: () => httpResponse(200, { bank: BANK.bank, account: BANK.account }) });
+        const gas = loadGas({ respond: () => httpResponse(200, { bank: BANK.bank, account: BANK.account, recipientVerified: true, totalAmount: 2478 }) });
         gas.post(order());
         const section = paymentSection(gas.mails[0].htmlBody);
         expect(section).toContain('9081-7263-5544');
@@ -118,7 +120,7 @@ describe('訂單確認信：銀行轉帳', () => {
         const gas = loadGas({
             respond: url => (url === 'https://bcs.tw/api/payment/bank-transfer'
                 ? httpResponse(307, 'Redirecting...', { location: 'https://www.bcs.tw/api/payment/bank-transfer' })
-                : httpResponse(200, BANK)),
+                : httpResponse(200, VERIFIED)),
         });
         gas.post(order());
         expect(gas.bankRequests.map(r => r.url)).toEqual([
@@ -152,6 +154,9 @@ describe('訂單確認信：銀行轉帳', () => {
         ['連線失敗', () => { throw new Error('DNS error'); }, '無法連線'],
         ['官網回傳佔位帳號 123-456-7890', () => httpResponse(200, { bank: '822 (中信)', account: '123-456-7890' }), '佔位'],
         ['官網回傳佔位帳號 0000000000', () => httpResponse(200, { bank: BANK.bank, account: '0000000000' }), '佔位'],
+        ['官網未確認收件信箱（舊版 API 只回帳號）', () => httpResponse(200, BANK), '收件信箱已驗證'],
+        ['收件信箱與訂單紀錄不符 (403)', () => httpResponse(403, { error: '收件信箱與訂單不符。' }), '與訂單紀錄不符'],
+        ['官網未回傳訂單金額', () => httpResponse(200, { ...BANK, recipientVerified: true }), '缺少訂單金額'],
     ];
     it.each(failures)('%s → 信件不顯示任何帳號，並通知管理員', (_name, respond, reason) => {
         const gas = loadGas({ respond });
@@ -179,7 +184,7 @@ describe('訂單確認信：銀行轉帳', () => {
         ['憑證格式不符', { receipt: 'not-a-uuid' }],
         ['訂單編號格式不符', { orderId: 'ORD-1' }],
     ])('%s → 不呼叫官網、不顯示帳號，並通知管理員', (_name, overrides) => {
-        const gas = loadGas({ respond: () => httpResponse(200, BANK) });
+        const gas = loadGas({ respond: () => httpResponse(200, VERIFIED) });
         gas.post(order(overrides));
         expect(gas.bankRequests).toHaveLength(0);
         expect(paymentSection(gas.mails[0].htmlBody)).not.toMatch(ACCOUNT_LIKE);
@@ -187,16 +192,49 @@ describe('訂單確認信：銀行轉帳', () => {
     });
 
     it('未帶付款方式的舊版通知視為銀行轉帳', () => {
-        const gas = loadGas({ respond: () => httpResponse(200, BANK) });
+        const gas = loadGas({ respond: () => httpResponse(200, VERIFIED) });
         gas.post(order({ paymentMethod: undefined }));
         expect(gas.bankRequests).toHaveLength(1);
         expect(paymentSection(gas.mails[0].htmlBody)).toContain('9081-7263-5544');
     });
 });
 
+describe('訂單確認信：收件人與金額綁定訂單紀錄', () => {
+    it('附有帳號的信，金額採用官網回傳的訂單金額，而不是通知自報的金額', () => {
+        const gas = loadGas({ respond: () => httpResponse(200, VERIFIED) });
+        gas.post(order({ totalAmount: 99999 }));
+        const html = gas.mails[0].htmlBody;
+        expect(paymentSection(html)).toContain('9081-7263-5544');
+        expect(html).toContain('$2478');
+        expect(html).not.toContain('99999');
+    });
+
+    it('送給官網比對的收件信箱會去除前後空白', () => {
+        const gas = loadGas({ respond: () => httpResponse(200, VERIFIED) });
+        gas.post(order({ customer: { name: '王小明', email: '  customer@example.com ' } }));
+        expect(JSON.parse(gas.bankRequests[0].options.payload).email).toBe('customer@example.com');
+    });
+
+    it('收件信箱與訂單不符時，提醒管理員先核對訂單而不是直接回覆該信箱', () => {
+        const gas = loadGas({ respond: () => httpResponse(403, { error: '收件信箱與訂單不符。' }) });
+        gas.post(order({ customer: { name: '陌生人', email: 'stranger@example.com' } }));
+        expect(paymentSection(gas.mails[0].htmlBody)).not.toMatch(ACCOUNT_LIKE);
+        const [alert] = gas.alerts();
+        expect(alert).toContain('先到後台核對');
+        expect(alert).not.toContain('請主動提供匯款資訊');
+    });
+
+    it('收件信箱只有空白時不呼叫官網、不顯示帳號', () => {
+        const gas = loadGas({ respond: () => httpResponse(200, VERIFIED) });
+        gas.post(order({ customer: { name: '王小明', email: '   ' } }));
+        expect(gas.bankRequests).toHaveLength(0);
+        expect(paymentSection(gas.mails[0].htmlBody)).not.toMatch(ACCOUNT_LIKE);
+    });
+});
+
 describe('訂單確認信：非銀行轉帳', () => {
     it('LINE Pay 訂單不查詢、不顯示任何匯款指示', () => {
-        const gas = loadGas({ respond: () => httpResponse(200, BANK) });
+        const gas = loadGas({ respond: () => httpResponse(200, VERIFIED) });
         gas.post(order({ paymentMethod: 'line_pay', receipt: null }));
         expect(gas.bankRequests).toHaveLength(0);
         const section = paymentSection(gas.mails[0].htmlBody);
@@ -208,7 +246,7 @@ describe('訂單確認信：非銀行轉帳', () => {
     });
 
     it('未知付款方式不顯示匯款指示', () => {
-        const gas = loadGas({ respond: () => httpResponse(200, BANK) });
+        const gas = loadGas({ respond: () => httpResponse(200, VERIFIED) });
         gas.post(order({ paymentMethod: 'something_new' }));
         expect(gas.bankRequests).toHaveLength(0);
         expect(paymentSection(gas.mails[0].htmlBody)).not.toContain('匯');
@@ -218,7 +256,7 @@ describe('訂單確認信：非銀行轉帳', () => {
 
 describe('訂單確認信：內容安全', () => {
     it('客戶姓名與商品資料會做 HTML 跳脫，無法在信中插入假匯款資訊', () => {
-        const gas = loadGas({ respond: () => httpResponse(200, BANK) });
+        const gas = loadGas({ respond: () => httpResponse(200, VERIFIED) });
         gas.post(order({
             customer: { name: '<b>請改匯 000-111</b>', email: 'customer@example.com' },
             items: [{ productId: 'p1', productName: '燈<script>x</script>', quantity: 1, note: 'A & B <i>' }],
@@ -231,7 +269,7 @@ describe('訂單確認信：內容安全', () => {
     });
 
     it('沒有客戶 Email 時不查詢匯款資訊也不寄信', () => {
-        const gas = loadGas({ respond: () => httpResponse(200, BANK) });
+        const gas = loadGas({ respond: () => httpResponse(200, VERIFIED) });
         gas.post(order({ customer: { name: '王小明' } }));
         expect(gas.bankRequests).toHaveLength(0);
         expect(gas.mails).toHaveLength(0);
@@ -261,6 +299,7 @@ describe('testBankInfoConnection（部署後自我檢查）', () => {
         expect(JSON.parse(gas.bankRequests[0].options.payload)).toEqual({
             orderId: 'ORD-000000',
             receipt: '00000000-0000-4000-8000-000000000000',
+            email: 'connection-test@example.invalid',
         });
     });
 });
