@@ -5,13 +5,14 @@
 ## 一、上線前準備
 
 1. **更新通知程式（Google Apps Script）**：把 `google_script_v2.js` 整份貼到現有專案，在「專案設定 > 指令碼屬性」新增 `BANK_TRANSFER_INFO`（訂單確認信要顯示的匯款銀行、帳號、戶名），再到「部署 > 管理部署作業」編輯現有部署、選「新版本」。不要另外新增部署，否則網址會變。
-2. **資料庫規則**：在 Supabase 的 SQL Editor 執行 `supabase/migrations/20261228_orders_insert_guard.sql`。
+2. **綠界物流帳戶**：確認餘額足夠支付超商運費。餘額不足時付款仍會成功，但物流單建立會失敗，要到後台補建。
+3. **資料庫規則**：在 Supabase 的 SQL Editor 執行 `supabase/migrations/20261228_orders_insert_guard.sql`。
 
 ## 二、Vercel 環境變數
 
 | 變數 | Preview（測試） | Production（正式） |
 |------|------|------|
-| `ECPAY_PAYMENT_ENABLED` | `true` | `true` |
+| `ECPAY_PAYMENT_ENABLED` | 要測試才設 `true` | `true` |
 | `ECPAY_PAYMENT_BASE_URL` | `https://payment-stage.ecpay.com.tw` | `https://payment.ecpay.com.tw` |
 | `ECPAY_PAYMENT_MERCHANT_ID` | 見 `.env.example` 的公開測試商店 | 綠界廠商後台「系統開發管理 > 系統介接設定」 |
 | `ECPAY_PAYMENT_HASH_KEY` | 同上 | 同上 |
@@ -23,9 +24,11 @@
 
 ## 三、測試
 
-1. **Preview**：用綠界測試卡 `4311-9511-1111-1111`、任意未來效期與末三碼、簡訊驗證碼 `1234`，走一次結帳。測試付款不會扣款，也不會建立物流單；但 Preview 若連到正式資料庫，會留下一張真的訂單並扣庫存，測完請刪單並補回庫存。
-2. **正式站**：上架一個低價商品、選自取，用自己的卡刷一筆。確認三件事：結果頁顯示成功、後台訂單變成「已付款」、收到付款確認信。
-3. **伺服器通知**：到綠界後台看該筆交易的付款通知是否成功。如果失敗，多半是 Cloudflare 擋下綠界的伺服器，請放行 `/api/ecpay/return` 與 `/api/logistics/status-webhook`。
+1. **正式站小額實測（必做）**：挑一個低價商品、選自取，用自己的卡刷一筆。確認三件事：結果頁顯示成功、後台訂單變成「已付款」、收到付款確認信。
+2. **確認綠界的伺服器通知**：到綠界後台看該筆交易的付款通知是否成功。網站前面有 Cloudflare，可能擋下綠界的伺服器；失敗時請放行 `/api/ecpay/return` 與 `/api/logistics/status-webhook`。就算通知被擋，客人付款後由瀏覽器帶回的結果也會入帳，但客人中途關掉頁面就不會。
+3. **退掉測試單**：照第四節退款，並補回庫存。
+
+選做：在 Preview 用綠界測試卡走流程（`4311-9511-1111-1111`、任意未來效期與末三碼、驗證碼 `1234`）。目前 Preview 有 Vercel 登入保護，綠界的通知進不來，所以只能確認付款頁打得開；另外 Preview 若連到正式資料庫，會留下真的訂單並扣庫存。
 
 ## 四、退款
 
