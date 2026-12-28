@@ -146,7 +146,9 @@ export function useOrderSubmit() {
             const { receipt } = await submitOrderService(orderData);
 
             // 4. GAS webhook — order notification（訂單建立時先發一次）
-            notifyGAS({ ...orderData, items: readableItems }, 'order_notify');
+            //    receipt（訂單憑證）讓 GAS 能向 /api/payment/bank-transfer 查到真實匯款資訊寫進確認信；
+            //    匯款帳號本身不經過前端，也不可放進這個 payload。
+            notifyGAS({ ...orderData, receipt, items: readableItems }, 'order_notify');
 
             // 5. Low stock alert
             try {
