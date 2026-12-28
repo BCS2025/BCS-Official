@@ -527,7 +527,7 @@ export const AdminOrders = () => {
                                     <p><span className="text-gray-500">付款方式:</span> {getPaymentMethodLabel(selectedOrder.payment_method || 'bank_transfer')}</p>
                                     <p><span className="text-gray-500">付款狀態:</span> <span className="font-bold">{getPaymentStatusLabel(selectedOrder.payment_status || 'pending')}</span></p>
                                     {selectedOrder.payment_ref && (
-                                        <p className="col-span-2"><span className="text-gray-500">LINE Pay 交易:</span> <span className="font-mono text-xs">{selectedOrder.payment_ref}</span></p>
+                                        <p className="col-span-2"><span className="text-gray-500">交易編號:</span> <span className="font-mono text-xs">{selectedOrder.payment_ref}</span></p>
                                     )}
                                     {selectedOrder.paid_at && (
                                         <p className="col-span-2"><span className="text-gray-500">付款時間:</span> {new Date(selectedOrder.paid_at).toLocaleString()}</p>

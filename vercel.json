@@ -1,6 +1,10 @@
 {
     "rewrites": [
         {
+            "source": "/api/ecpay/:action",
+            "destination": "/api/ecpay?action=:action"
+        },
+        {
             "source": "/(.*)",
             "destination": "/index.html"
         }

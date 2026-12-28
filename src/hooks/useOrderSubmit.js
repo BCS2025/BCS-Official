@@ -7,7 +7,8 @@ import { supabase } from '../lib/supabaseClient';
 import { formatCurrency } from '../lib/pricing';
 import { calculateLeadDays, getEstimatedShipDate } from '../lib/utils';
 import { notifyGAS } from '../lib/webhookService';
-import { initiatePayment, PAYMENT_METHODS } from '../lib/paymentService';
+import { initiatePayment, getPaymentMethodLabel, PAYMENT_METHODS } from '../lib/paymentService';
+import { isCouponFreeShipping } from '../lib/orderTotals.js';
 import { MESSAGES } from '../constants/messages';
 import { getProofItems } from '../lib/cartHelpers';
 
@@ -20,7 +21,7 @@ export function useOrderSubmit() {
         cart,
         customer,
         itemsTotal,
-        finalShippingCost,
+        finalShippingCost: baseShippingCost,
         isFreeShipping,
         shippingCost,
         freeShippingThreshold,
@@ -29,10 +30,12 @@ export function useOrderSubmit() {
         paymentMethod = PAYMENT_METHODS.BANK_TRANSFER,
         onSuccess,
     }) => {
-        const { couponCode, discountAmount = 0 } = couponData;
+        const { couponCode, discountAmount = 0, appliedCoupon = null } = couponData;
+        // 免運優惠碼要跟結帳頁顯示的金額一致
+        const finalShippingCost = isCouponFreeShipping(appliedCoupon, itemsTotal) ? 0 : baseShippingCost;
         const finalTotal = Math.max(0, itemsTotal - discountAmount + finalShippingCost);
 
-        const paymentLabel = paymentMethod === PAYMENT_METHODS.LINE_PAY ? 'LINE Pay' : '銀行轉帳';
+        const paymentLabel = getPaymentMethodLabel(paymentMethod);
         let confirmMsg = `確定要送出訂單嗎？\n\n付款方式: ${paymentLabel}\n商品總計: ${formatCurrency(itemsTotal)}`;
         if (discountAmount > 0) confirmMsg += `\n優惠折抵: -${formatCurrency(discountAmount)}`;
         if (finalShippingCost > 0) {
@@ -46,6 +49,8 @@ export function useOrderSubmit() {
         confirmMsg += `\n----------------\n總金額: ${formatCurrency(finalTotal)}`;
         if (paymentMethod === PAYMENT_METHODS.LINE_PAY) {
             confirmMsg += `\n\n送出後將導向 LINE Pay 付款頁面`;
+        } else if (paymentMethod === PAYMENT_METHODS.CREDIT_CARD) {
+            confirmMsg += `\n\n送出後將導向綠界科技付款頁面`;
         }
 
         if (!confirm(confirmMsg)) return;
@@ -192,6 +197,17 @@ export function useOrderSubmit() {
                     navigate('/store/thank-you');
                     return;
                 }
+            }
+
+            if (paymentMethod === PAYMENT_METHODS.CREDIT_CARD) {
+                try {
+                    await initiatePayment({ orderId, paymentMethod, receipt });
+                } catch (err) {
+                    console.error('ECPay initiatePayment failed:', err);
+                    alert(`無法前往信用卡付款：${err.message}\n\n尚未扣款。`);
+                    navigate(`/store/payment/result?orderId=${orderId}#receipt=${receipt}`);
+                }
+                return;
             }
 
             navigate('/store/thank-you');

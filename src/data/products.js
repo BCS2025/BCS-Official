@@ -1,5 +1,5 @@
 
-import { calculateKeychainPrice } from '../lib/pricing';
+import { calculateKeychainPrice } from '../lib/pricing.js';
 
 export const PRODUCTS = [
     {

@@ -32,6 +32,7 @@ import InquiryWidget from './components/InquiryWidget';
 // 非預渲染、訪客較少觸及的頁面 → 動態載入，縮小公開頁初始 bundle
 const PaymentConfirmPage = lazy(() => import('./pages/PaymentConfirmPage'));
 const PaymentCancelPage = lazy(() => import('./pages/PaymentCancelPage'));
+const CardPaymentResultPage = lazy(() => import('./pages/CardPaymentResultPage'));
 const TrackOrderPage = lazy(() => import('./pages/TrackOrderPage'));
 
 // 後台（/admin/*）：一般訪客永遠不會載入，獨立成 chunk
@@ -255,6 +256,8 @@ function App() {
                 {/* LINE Pay 付款結果頁 */}
                 <Route path="/store/payment/confirm" element={<PaymentConfirmPage />} />
                 <Route path="/store/payment/cancel" element={<PaymentCancelPage />} />
+                {/* 信用卡（綠界）付款結果頁 */}
+                <Route path="/store/payment/result" element={<CardPaymentResultPage />} />
 
                 {/* 物流追蹤（從通知信件連結進入） */}
                 <Route path="/store/track" element={<TrackOrderPage />} />

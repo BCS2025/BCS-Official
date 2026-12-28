@@ -33,7 +33,9 @@ export async function submitOrder(orderData) {
 
     // 2. SUBMIT ORDER
     const cvsStore = orderData.cvsStore || null;
-    const receipt = (orderData.paymentMethod || 'bank_transfer') === 'bank_transfer' ? generateReceiptId() : null;
+    // 轉帳與信用卡需要訂單憑證，後端用它確認是本人在查詢或付款
+    const needsReceipt = ['bank_transfer', 'credit_card'].includes(orderData.paymentMethod || 'bank_transfer');
+    const receipt = needsReceipt ? generateReceiptId() : null;
     const insertRow = {
         ...(receipt ? { id: receipt } : {}),
         order_id: orderData.orderId,

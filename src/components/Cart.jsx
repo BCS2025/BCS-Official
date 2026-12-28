@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import OrderList from './OrderList';
 import CustomerInfo from './CustomerInfo';
 import ProductForm from './ProductForm';
 import { Button } from './ui/Button';
-import { Send, ArrowLeft, X, Landmark, Smartphone } from 'lucide-react';
+import { Send, ArrowLeft, X, CreditCard, Landmark, Smartphone } from 'lucide-react';
 import { formatCurrency } from '../lib/pricing';
 import { calculateLeadDays, getEstimatedShipDate } from '../lib/utils';
 import { couponService } from '../lib/couponService'; // New Coupon Service
 import { getProofItems } from '../lib/cartHelpers';
-import { PAYMENT_METHODS } from '../lib/paymentService';
+import { PAYMENT_METHODS, getCardPaymentConfig } from '../lib/paymentService';
+import { calculateDiscount, isCouponFreeShipping as couponGivesFreeShipping } from '../lib/orderTotals.js';
 import { MESSAGES } from '../constants/messages';
 import { Input } from './ui/Input';
 import { Loader2 } from 'lucide-react';
@@ -45,6 +46,17 @@ export default function Cart({
     const [couponError, setCouponError] = useState(null);
     const [isValidatingCoupon, setIsValidatingCoupon] = useState(false);
     const [paymentMethod, setPaymentMethod] = useState(PAYMENT_METHODS.BANK_TRANSFER);
+    const [cardPayment, setCardPayment] = useState({ enabled: false, test: false });
+
+    const hasItems = cart.length > 0;
+    useEffect(() => {
+        if (!hasItems) return;
+        const controller = new AbortController();
+        getCardPaymentConfig(controller.signal).then(config => {
+            if (!controller.signal.aborted) setCardPayment(config);
+        });
+        return () => controller.abort();
+    }, [hasItems]);
 
     // Calculate total quantity for lead time
     const totalQuantity = cart.reduce((sum, item) => sum + parseInt(item.quantity || 0, 10), 0);
@@ -53,50 +65,10 @@ export default function Cart({
     const proofItems = getProofItems(cart, products);
 
     // --- Coupon Logic ---
-    const calculateDiscount = () => {
-        if (!appliedCoupon) return 0;
-
-        let discount = 0;
-        const subtotal = itemsTotal;
-
-        // 1. Validate Min Spend
-        if (appliedCoupon.min_spend > 0 && subtotal < appliedCoupon.min_spend) {
-            return 0; // Or better: auto-remove or show warning? For simplified logic: 0 discount but keep code
-        }
-
-        switch (appliedCoupon.discount_type) {
-            case 'percentage':
-                // target_type check
-                if (appliedCoupon.target_type === 'product_specific') {
-                    // Apply to specific items
-                    const eligibleItems = cart.filter(item => appliedCoupon.target_product_ids.includes(item.productId));
-                    const eligibleTotal = eligibleItems.reduce((sum, item) => sum + item.price, 0);
-                    discount = Math.round(eligibleTotal * (appliedCoupon.value / 100));
-                } else {
-                    // All items
-                    discount = Math.round(subtotal * (appliedCoupon.value / 100));
-                }
-                break;
-            case 'fixed_amount':
-                // Fixed amount off entire order (simple)
-                discount = appliedCoupon.value;
-                break;
-            case 'free_shipping':
-                // Handled in total calculation, returns 0 here or we treat shipping as discount?
-                // Standard practice: "Discount" usually refers to item discount. Shipping discount is separate.
-                // However, for totalAmount calculation, we need to know.
-                // Let's handle free_shipping by overriding shippingCost logic below.
-                return 0;
-        }
-
-        // Cap discount at subtotal
-        return Math.min(discount, subtotal);
-    };
-
-    const discountAmount = calculateDiscount();
+    const discountAmount = calculateDiscount(appliedCoupon, cart);
 
     // Shipping Logic with Coupon
-    const isCouponFreeShipping = appliedCoupon?.discount_type === 'free_shipping';
+    const isCouponFreeShipping = couponGivesFreeShipping(appliedCoupon, itemsTotal);
     const effectiveShippingCost = (isFreeShipping || isCouponFreeShipping) ? 0 : shippingCost;
 
     const finalTotal = Math.max(0, itemsTotal - discountAmount + effectiveShippingCost);
@@ -326,6 +298,27 @@ export default function Cart({
                             <div className="text-xs text-bcs-muted mt-1">送出訂單後導向 LINE Pay 即時付款</div>
                         </div>
                     </label>
+
+                    {cardPayment.enabled && (
+                        <label className={`flex items-start gap-3 p-4 rounded-lg border-2 cursor-pointer transition-all ${paymentMethod === PAYMENT_METHODS.CREDIT_CARD ? 'border-blue-600 bg-blue-50' : 'border-bcs-border hover:border-blue-300'}`}>
+                            <input
+                                type="radio"
+                                name="paymentMethod"
+                                value={PAYMENT_METHODS.CREDIT_CARD}
+                                checked={paymentMethod === PAYMENT_METHODS.CREDIT_CARD}
+                                onChange={() => setPaymentMethod(PAYMENT_METHODS.CREDIT_CARD)}
+                                className="mt-1 accent-blue-600"
+                            />
+                            <div className="flex-1">
+                                <div className="flex items-center gap-2 font-bold text-bcs-black">
+                                    <CreditCard size={18} className="text-blue-600" />
+                                    信用卡
+                                    {cardPayment.test && <span className="text-xs font-normal text-red-600">測試環境，不會扣款</span>}
+                                </div>
+                                <div className="text-xs text-bcs-muted mt-1">送出訂單後導向綠界科技安全付款頁</div>
+                            </div>
+                        </label>
+                    )}
                 </div>
             </div>
 
@@ -390,7 +383,10 @@ export default function Cart({
                 {isSubmitting ? '處理中...' : (
                     <span className="flex items-center gap-2">
                         <Send size={20} />
-                        {paymentMethod === PAYMENT_METHODS.LINE_PAY ? '送出並前往 LINE Pay' : '確認送出訂單'}
+                        {{
+                            [PAYMENT_METHODS.LINE_PAY]: '送出並前往 LINE Pay',
+                            [PAYMENT_METHODS.CREDIT_CARD]: '送出並前往刷卡',
+                        }[paymentMethod] ?? '確認送出訂單'}
                     </span>
                 )}
             </Button>

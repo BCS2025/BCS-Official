@@ -102,7 +102,7 @@ export default function Terms() {
                     <Block id="order" title="五、訂單成立與審核">
                         <ol>
                             <li>您於結帳頁完成商品選購、填寫收件資訊並按下「確認送出訂單」後，訂單即進入本站系統並寄出訂單通知。</li>
-                            <li><strong>訂單成立之時點：本站收到您的付款（銀行轉帳到帳、LINE Pay / ECPay 金流扣款成功）並經本站確認後，契約始告成立。</strong>在付款確認前，本站保留接受或拒絕訂單之權利。</li>
+                            <li><strong>訂單成立之時點：本站收到您的付款（銀行轉帳到帳、LINE Pay 或信用卡扣款成功）並經本站確認後，契約始告成立。</strong>在付款確認前，本站保留接受或拒絕訂單之權利。</li>
                             <li>若下列情形之一發生，本站得取消訂單：
                                 <ul>
                                     <li>庫存不足、供應商無法供貨</li>
@@ -120,9 +120,10 @@ export default function Terms() {
                         <ul>
                             <li><strong>ATM／銀行轉帳</strong>：訂單送出後，本站將提供轉帳帳號（含銀行代碼、帳號、金額）；請您於 <strong>3 個工作天內</strong>完成匯款，並回覆匯款後 5 碼帳號以利對帳，逾期未付款之訂單將自動取消。</li>
                             <li><strong>LINE Pay</strong>：結帳時選擇 LINE Pay，系統將導引您前往 LINE Pay 完成付款；付款成功並由 LINE Pay 回傳授權後，本站將立即確認訂單。</li>
+                            <li><strong>信用卡</strong>：由綠界科技（ECPay）提供付款服務。結帳時選擇信用卡，系統將導引您前往綠界科技付款頁輸入卡片資料；付款成功並由綠界科技回傳結果後，本站將立即確認訂單。此付款方式是否提供，以結帳頁顯示為準。</li>
                         </ul>
                         <p className="text-sm bg-bcs-gray border border-bcs-border rounded-lg p-4">
-                            本站目前<strong>尚未提供信用卡直接刷卡、ECPay、NewebPay 等其他第三方金流</strong>服務；若未來開通，將另行於付款頁面與本條款公告。LINE Pay 交易之金流處理、授權、退款皆由 LINE Pay 官方執行，本站不儲存您的信用卡或支付帳戶資料。
+                            LINE Pay 與信用卡交易之金流處理、授權，分別由 LINE Pay 與綠界科技執行，本站不經手也不儲存您的信用卡或支付帳戶資料。
                         </p>
                     </Block>
 

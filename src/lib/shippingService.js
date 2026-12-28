@@ -94,13 +94,5 @@ export function getFreeShippingThreshold(methodId, methods) {
     return m?.free_shipping_threshold ?? null;
 }
 
-/**
- * 判斷指定物流在當前消費金額下是否達到免運條件。
- * 自取（price === 0）視為「免運不適用」（因為本來就 0 元）。
- */
-export function isMethodFreeShipping(method, itemsTotal) {
-    if (!method) return false;
-    if (method.price === 0) return false;
-    if (method.free_shipping_threshold == null) return false;
-    return itemsTotal >= method.free_shipping_threshold;
-}
+// 免運判斷為純函式，與後端金額核對共用
+export { isMethodFreeShipping } from './orderTotals.js';

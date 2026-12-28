@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient';
-import { calculateKeychainPrice, calculateVariantPrice } from './pricing';
+import { getBasePrice, getPriceCalculator } from './productPricing.js';
 import { DEFAULT_ALLOWED_SHIPPING_METHODS } from './shippingService';
 
 // TODO: Legacy fallback — 當 Supabase 內所有商品的 config_schema 與 pricing_logic 均已填妥後，
@@ -34,18 +34,8 @@ function transformProduct(dbProduct) {
             return field;
         });
 
-        const safeBasePrice = parseInt(dbProduct.sale_price || dbProduct.price || 0, 10);
-
-        // Determine Pricing Logic
-        let calculatePrice = (config, qty) => (safeBasePrice * (qty || 0)); // Default simple
-        if (dbProduct.pricing_logic?.type === 'keychain') {
-            calculatePrice = calculateKeychainPrice;
-        } else if (dbProduct.pricing_logic?.type === 'variant') {
-            // Ensure we pass the safe numeric base price
-            calculatePrice = (config, qty) => calculateVariantPrice(safeBasePrice, config, qty, dbProduct.pricing_logic);
-        } else if (staticConfig && staticConfig.calculatePrice) {
-            calculatePrice = staticConfig.calculatePrice; // Fallback to static logic if not in DB yet
-        }
+        const safeBasePrice = getBasePrice(dbProduct);
+        const calculatePrice = getPriceCalculator(dbProduct, staticConfig);
 
         return {
             id: dbProduct.id,
