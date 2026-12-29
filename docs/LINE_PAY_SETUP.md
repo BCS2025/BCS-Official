@@ -34,6 +34,8 @@
 | `PAYMENT_ACCOUNT_NAME` | All | 戶名。server-only，只回傳給持有效訂單憑證的客戶 |
 
 > 匯款資訊已改由後端 API 提供（不再打包進前端 bundle）。舊的 `VITE_PAYMENT_BANK_NAME` / `VITE_PAYMENT_ACCOUNT` / `VITE_PAYMENT_ACCOUNT_NAME` 仍可作為後援讀取，但建議改設上面三個 server-only 變數後移除舊變數。
+>
+> **這三個變數是匯款帳號的唯一來源。** 感謝頁與 GAS 寄出的「訂單確認信」都向 `/api/payment/bank-transfer` 查詢（GAS 以訂單編號＋訂單憑證查詢，見 `google_script_v2.js` 檔頭）。GAS 腳本內不保存、也不可手動寫入帳號；查不到時信件不顯示帳號並以 LINE 通知管理員。更換帳號只需改 Vercel 變數並重新部署，GAS 不用動。
 
 設定完後**必須重新部署一次**才會生效。
 
