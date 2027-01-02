@@ -1,6 +1,7 @@
 # LINE Pay 整合設定手冊
 
-本手冊說明「販創所」結帳頁面 LINE Pay 線上付款的設定、測試、上線流程。
+本手冊說明「販創所」結帳頁面 LINE Pay 線上付款的設定、測試、上線與日常處理。
+信用卡（綠界）請看 `docs/ECPAY_CREDIT_CARD_SETUP.md`。
 
 ---
 
@@ -8,27 +9,46 @@
 
 ### 1.1 準備帳號
 - **LINE Pay Merchant Center**：已通過合作廠商審核，取得 `Channel ID` 與 `Channel Secret`。
-- **Supabase 專案**：現有專案，`orders` 表已預留 `payment_method / payment_status / payment_ref / paid_at` 欄位。
+- **Supabase 專案**：現有專案，`orders` 表已有 `payment_method / payment_status / payment_ref / paid_at` 欄位。
 - **Vercel 專案**：部署生產站點。
 
 ### 1.2 取得 LINE Pay 金鑰
 1. 登入 [LINE Pay Merchant Center](https://pay.line.me/tw/login/)
 2. 進入「管理商店 → 付款連結管理 → API 開發資訊」
-3. 切換到「**沙盒測試環境**」頁籤（先用 sandbox 測通）
-4. 複製 **Channel ID** 與 **Channel Secret**
+3. 「沙盒測試環境」與「正式環境」各有一組 **Channel ID** 與 **Channel Secret**，兩組不能混用
 
 ---
 
 ## 二、Vercel 環境變數設定
 
-到 Vercel Dashboard → 專案 → Settings → Environment Variables 新增：
+到 Vercel Dashboard → 專案 → Settings → Environment Variables 設定。改完**必須重新部署**才會生效。
+
+| 變數 | Production（正式站） | Preview／Development（測試用） |
+|------|------|------|
+| `LINE_PAY_CHANNEL_ID` | 正式 Channel ID | 沙盒 Channel ID |
+| `LINE_PAY_CHANNEL_SECRET` | 正式 Channel Secret（**機密**） | 沙盒 Channel Secret |
+| `LINE_PAY_API_BASE` | `https://api-pay.line.me` | `https://sandbox-api-pay.line.me` |
+
+- 正式金鑰只勾 **Production**，不要勾 Preview／Development。
+- `LINE_PAY_API_BASE` 沒設時預設是沙盒，所以 **Production 一定要明確填正式網址**。
+- 付款完成後導回的網址不需要設定：正式站固定用 `https://www.bcs.tw`，Preview 跟著當次部署的網址（`api/_lib/site.js`，不看 `VITE_SITE_URL`）。
+
+### 正式站會拒絕沙盒設定
+
+沙盒的「付款」不會真的扣款。正式站若還接著沙盒，訂單會被標成已付款並自動建立物流單，等於免費出貨。所以設定不合理時，LINE Pay 會直接從結帳頁消失，原因寫在 Vercel → 專案 → Logs（搜尋 `LINE Pay 設定無效`）：
+
+| 原因代碼 | 意思 | 處理 |
+|------|------|------|
+| （沒有紀錄） | Channel ID 或 Secret 沒設 | 補齊後重新部署 |
+| `sandbox_in_production` | 正式站仍是沙盒網址，或沒有設定 `LINE_PAY_API_BASE` | 改成 `https://api-pay.line.me`，並換成正式的 Channel ID／Secret |
+| `bad_api_base` | 網址不是 LINE Pay 的正式或沙盒網址 | 照上表填寫 |
+
+直接開 `https://www.bcs.tw/api/ecpay?action=config` 也看得到目前狀態：`linePay.enabled` 是 `true` 才會顯示 LINE Pay。
+
+### 銀行轉帳資訊
 
 | 變數 | Scope | 說明 |
 |------|-------|------|
-| `LINE_PAY_CHANNEL_ID` | Production + Preview + Development | LINE Pay Channel ID |
-| `LINE_PAY_CHANNEL_SECRET` | Production + Preview + Development | LINE Pay Channel Secret（**機密，勿外流**）|
-| `LINE_PAY_API_BASE` | 測試先填 `https://sandbox-api-pay.line.me`；正式改 `https://api-pay.line.me` | API 基底網址 |
-| `VITE_SITE_URL` | Production 填正式網址，Preview 可填 Vercel 預覽網址 | LINE Pay redirect 回跳用 |
 | `PAYMENT_BANK_NAME` | All | 轉帳銀行名稱（例：`中華郵政 (700)`）。server-only，由 `/api/payment/bank-transfer` 讀取 |
 | `PAYMENT_ACCOUNT` | All | 轉帳帳號。server-only |
 | `PAYMENT_ACCOUNT_NAME` | All | 戶名。server-only，只回傳給持有效訂單憑證的客戶 |
@@ -37,83 +57,110 @@
 >
 > **這三個變數是匯款帳號的唯一來源。** 感謝頁與 GAS 寄出的「訂單確認信」都向 `/api/payment/bank-transfer` 查詢（GAS 以訂單編號＋訂單憑證查詢，見 `google_script_v2.js` 檔頭）。GAS 腳本內不保存、也不可手動寫入帳號；查不到時信件不顯示帳號並以 LINE 通知管理員。更換帳號只需改 Vercel 變數並重新部署，GAS 不用動。
 
-設定完後**必須重新部署一次**才會生效。
+---
+
+## 三、付款流程
+
+1. 客人在結帳頁選 LINE Pay，按「送出並前往 LINE Pay」。送出前，伺服器會先用資料庫的售價、優惠碼、運費核對金額，不一致就不送出訂單。
+2. 訂單寫入 Supabase（`payment_method='line_pay'`、`payment_status='pending'`），並寄出訂單確認信。
+3. `/api/linepay/request`：核對「訂單編號＋訂單憑證」、再重算一次金額，向 LINE Pay 建立付款，並把 LINE Pay 交易編號綁在訂單的 `payment_ref`。
+4. 客人在 LINE Pay 完成驗證，回到 `/store/payment/confirm`。
+5. `/api/linepay/confirm`：只接受與訂單綁定的那個交易編號，向 LINE Pay 請款。**這一步才會真的扣款。**
+6. 成功後訂單改為已付款、記錄付款時間、發出 `payment_confirmed` 通知，需要寄送的訂單會自動建立物流單。
+
+沒有付款成功時：
+
+| 情況 | 訂單狀態 | 客人看到什麼 |
+|------|------|------|
+| 客人在 LINE Pay 按取消 | 維持待付款 | 尚未完成付款，可以用同一張訂單重新付款 |
+| LINE Pay 明確拒絕 | `payment_status='failed'` | 款項沒有扣除，可以重新付款 |
+| 請款時逾時或 LINE Pay 內部錯誤 | 維持待付款，並發出告警 | 結果確認中，請先不要重複付款 |
+
+最後一種情況下，系統會先向 LINE Pay 查詢這筆交易：查到已收款就直接入帳；查不出來就暫停這張訂單重新付款（最長 24 小時），等您人工確認。
 
 ---
 
-## 三、沙盒測試流程
+## 四、沙盒測試（只能在 Preview）
 
-### 3.1 LINE Pay Sandbox 測試帳號
-- 在 Merchant Center 的「沙盒測試環境」頁面下載 **LINE Pay Sandbox App**（Android / iOS）
-- 或使用網頁版 sandbox 測試帳號（Merchant Center 頁面內會提供 QR Code）
+正式站已不接受沙盒設定，所以沙盒測試要用 Vercel 的 Preview 網址。Preview 網站需要登入 Vercel 才能開。
 
-### 3.2 下單測試步驟
-1. 前往 `https://<你的網址>/store/products`，加商品進購物車
-2. 填寫客戶資料，在「付款方式」選 **LINE Pay**
-3. 點「送出並前往 LINE Pay」→ 系統會：
-   - 把訂單寫入 Supabase（`payment_method='line_pay'`、`payment_status='pending'`）
-   - 發第一次 GAS 通知（`order_notify`）
-   - 導向 LINE Pay 沙盒付款頁
-4. 用沙盒帳號完成付款 → 回跳 `/store/payment/confirm`
-5. 前端自動呼叫 `/api/linepay/confirm` → 成功後：
-   - 更新訂單 `status='paid'`、`payment_status='paid'`、`paid_at`、`payment_ref=交易ID`
-   - 發第二次 GAS 通知（`payment_confirm`）
-6. 顯示「LINE Pay 付款成功」畫面
-
-### 3.3 失敗／取消情境
-- 付款頁點「取消」→ 導向 `/store/payment/cancel`，訂單保留在 `pending`
-- Confirm API 失敗 → 顯示錯誤頁，訂單 `payment_status='failed'`（可透過客服補處理）
+1. 在 Preview 填好沙盒的三個 `LINE_PAY_*` 變數，推送分支後開啟 Preview 網址。
+2. 下單選 LINE Pay（選項旁會標示「測試環境」），用沙盒帳號付款；Merchant Center 的「沙盒測試環境」頁面有 Sandbox App 與網頁版測試帳號。請用**同一個瀏覽器**完成，否則導回時會停在 Vercel 的登入頁。
+3. 確認訂單變成已付款。沙盒交易的 `payment_ref` 會加上 `TEST-`，後台標示「測試」，系統不會替它建立物流單。
+4. **同一張訂單重新付款**：下單後在 LINE Pay 按取消，再按「重新前往 LINE Pay 付款」，確認可以再次開啟付款頁。
+   LINE Pay 的文件列有「訂單編號重複」的錯誤代碼 1172，沒有說明未完成的訂單能不能用同一個編號重新建立付款，所以要實測。若出現代碼 1172，系統不會讓客人再付一次，並會發出 `linepay_order_exists` 告警；這種情況客人需要重新下單，請通知維護人員調整。
+5. 測完到後台刪除測試訂單：**Preview 與正式站共用同一個資料庫**。
 
 ---
 
-## 四、退款流程（後台）
+## 五、退款流程（後台）
 
-1. 管理員登入 Admin → 訂單管理
-2. 點「詳情」打開訂單 modal
-3. 若訂單 `payment_method='line_pay'` 且 `payment_status='paid'`，底部會出現紅色「LINE Pay 退款」按鈕
-4. 點擊後：
-   - 彈窗詢問退款金額（預設 = 訂單總額）
-   - 留空或等於原金額 = **全額退款**，訂單狀態會改為 `cancelled`
-   - 輸入較小金額 = **部分退款**，訂單狀態保持但 `payment_status='partial_refunded'`
-5. `admin_notes` 會自動附上退款紀錄（含執行者、時間、退款交易編號）
-6. 同步發 GAS 通知（`payment_refund`）
+1. 後台「訂單管理」→ 該訂單詳情 →「LINE Pay 退款」（只有已付款的 LINE Pay 訂單會出現）。
+2. 輸入退款金額：
+   - 留空 = **全額退款**，訂單改為已取消。
+   - 填較小的金額 = **部分退款**，訂單狀態不變，付款狀態改為部分退款。
+   - 必須是大於 0 的整數，不可超過訂單金額；填錯會被擋下，不會當成全額退款。
+3. 這個按鈕會**真的把錢退給客人**。系統會先把訂單標記為退款再呼叫 LINE Pay，所以連點兩次或兩個人同時操作也不會退兩次。
+4. `admin_notes` 會自動附上退款紀錄（執行者、時間、退款交易編號），並寄出退款通知。
 
----
+部分退款之後，其餘款項要到 LINE Pay 商家後台處理。
 
-## 五、切換到正式環境
-
-1. Merchant Center 申請「正式環境」的 `Channel ID` / `Channel Secret`（如果 sandbox 用的是 dummy）
-2. Vercel 環境變數：
-   - `LINE_PAY_CHANNEL_ID` / `LINE_PAY_CHANNEL_SECRET` 換成正式版
-   - `LINE_PAY_API_BASE` 改為 `https://api-pay.line.me`
-3. 重新部署
-4. 跑一筆小額真實訂單驗證流程
-5. 測通後即可對外開放
+沒有得到 LINE Pay 明確結果時，訂單會維持在退款狀態、備註寫明「沒有收到明確結果」並發出告警，也不會寄退款信給客人。請先到 LINE Pay 商家後台確認，**不要直接再退一次**。
 
 ---
 
-## 六、GAS Webhook 通知類型
+## 六、切換到正式環境
 
-GAS script 需要可以識別以下 `type`：
+1. Merchant Center 取得正式環境的 `Channel ID` / `Channel Secret`。
+2. Vercel 的 Production 三個 `LINE_PAY_*` 變數改成正式值（見第二節）。
+3. 重新部署。
+4. 開結帳頁，確認有 LINE Pay 而且沒有「測試環境」字樣。
+5. 用低價商品、運送方式選「自取」跑一筆真實付款，再從後台退款。
+
+---
+
+## 七、告警對照
+
+告警會推到 LINE，同時列在後台「通知失敗與異常記錄」。
+
+| 分類 | 發生什麼事 | 怎麼處理 |
+|------|------|------|
+| `linepay_confirm_unknown` | 請款沒有得到明確結果，可能已收款也可能沒有。之後查到已收款並入帳，紀錄會自動消失 | 到 LINE Pay 商家後台查交易編號：已付款就把訂單手動改為已付款並安排出貨；確認前不要請客人重新付款 |
+| `linepay_order_exists` | 客人要重新付款時，LINE Pay 表示這個訂單編號已經有付款紀錄 | 到 LINE Pay 商家後台用訂單編號查詢：已付款就手動改為已付款並出貨；確定沒有付款，請客人重新下單 |
+| `linepay_paid_not_recorded` | 已收款，但訂單沒有更新，或同一張訂單付了兩次 | 依告警文字處理：手動改為已付款並出貨，或把多收的那一筆退款 |
+| `linepay_paid_after_closed` | 訂單已取消（或您手動改過狀態）之後才收到款項 | 已取消：按「LINE Pay 退款」。手動改過狀態：自行安排出貨 |
+| `linepay_refund_unknown` | 無法確定款項有沒有退給客人 | 到 LINE Pay 商家後台確認，沒退的話直接在那裡退 |
+| `payment_amount_mismatch` | 訂單金額與重算結果不同，系統拒絕付款，客人沒有被扣款 | 訂單詳情按「核對金額」 |
+| `payment_item_mismatch` | 訂單上的品名和實際計價的商品不同；照常收款 | 最近改過商品名稱就不必理會；沒有改過，出貨前先聯絡客人 |
+
+---
+
+## 八、GAS Webhook 通知類型
+
+以 `google_script_v2.js` 為準，需手動貼到 GAS 部署（步驟見該檔開頭）。
 
 | type | 觸發時機 | 用途 |
 |------|---------|------|
-| `order_notify`（現有）| 訂單建立時 | 通知賣家有新訂單 |
-| `payment_confirmed` | LINE Pay 付款成功 | 通知賣家可開始製作 |
-| `payment_refunded` | 後台執行退款 | 存證／通知客人 |
-| `low_stock_alert`（現有）| 庫存低於安全量 | 通知補料 |
+| （無 type）| 訂單建立時 | 訂單確認信＋通知店主 |
+| `payment_confirmed` | 線上付款成功 | 付款成功信＋通知店主 |
+| `payment_refunded` | 後台退款 | 退款通知信＋通知店主 |
+| `logistics_status` | 物流狀態更新 | 出貨／到店／送達通知 |
+| `system_alert` | 金流異常、庫存低於安全量 | 只通知店主 |
 
-若現有 GAS 只 log 訂單內容，新增的 `payment_confirmed` 與 `payment_refunded` 可用同樣格式處理，或拆分寄不同主旨 Email。
+前四種在寄信之前，GAS 會先向官網 `/api/ecpay?action=verify` 查證，信件內容一律採用官網的訂單紀錄；查證不過就不寄給客人（詳見 `docs/ECPAY_CREDIT_CARD_SETUP.md` 第二節）。
 
 ---
 
-## 七、常見問題
+## 九、常見問題
 
-**Q：LINE Pay 付款後使用者關閉瀏覽器、沒回跳怎麼辦？**
-A：訂單會卡在 `payment_status='pending'`。後續可建排程（Cron）每日呼叫 LINE Pay `check-payment-request-status` API 比對，或由客服透過後台手動標記。
+**Q：客人在 LINE Pay 按了付款，但還沒跳回官網就關掉瀏覽器，會怎樣？**
+A：不會扣款。LINE Pay 要等客人回到官網、由後端送出 Confirm 才會請款。訂單會停在待付款，客人可以用同一張訂單重新付款。
 
 **Q：為什麼要後端驗金額？**
-A：LINE Pay Confirm API 要傳 amount。若前端自由帶，惡意使用者可竄改金額偷付便宜款。因此後端 `/api/linepay/confirm` 從 Supabase 重新讀 `total_amount`，不信任前端。
+A：訂單的 `total_amount` 是客人的瀏覽器寫入的，可以被竄改。所以向 LINE Pay 請款之前，後端會用資料庫的售價、優惠碼、運費重算一次（`api/_lib/order-amount.js`），不一致就拒絕付款並通知您。
+
+**Q：外人猜到訂單編號，能動到別人的訂單嗎？**
+A：不能。建立付款需要訂單憑證（下單時由客人瀏覽器產生的 UUID），確認付款需要當初綁定的 LINE Pay 交易編號。
 
 **Q：Channel Secret 會外流嗎？**
-A：不會。所有用到 Secret 的程式碼都在 `api/linepay/*.js`（Vercel Serverless Function 後端執行），前端 bundle 不含 Secret。`.env` 檔已被 `.gitignore`，`.env.example` 只放佔位字串。
+A：程式碼不會把它送到前端：所有用到 Secret 的程式都在 `api/`（Vercel 後端執行）。`.env` 已被 `.gitignore` 排除，`.env.example` 只放佔位字串。Secret 只填在 Vercel，不要貼到聊天、文件或 Issue。
