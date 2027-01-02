@@ -18,6 +18,8 @@ export function buildAutoSubmitForm(actionUrl, payload, { title = 'Redirecting t
 </form></body></html>`;
 }
 
+const LOGISTICS_TIMEOUT_MS = 20000;
+
 export async function postLogistics(path, params) {
     const { baseUrl } = getLogisticsEnv();
     const payload = buildPayload(params);
@@ -25,18 +27,23 @@ export async function postLogistics(path, params) {
     const url = `${baseUrl}${path}`;
 
     let res;
+    let text;
     try {
         res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body,
+            signal: AbortSignal.timeout(LOGISTICS_TIMEOUT_MS),
         });
+        text = await res.text();
     } catch (err) {
         console.error('[ecpay-logistics] fetch failed:', { url, message: err.message });
+        if (err?.name === 'TimeoutError') {
+            throw new Error('綠界物流沒有在時限內回應，物流單可能已經建立。補建前請先到綠界物流後台確認，避免重複建單');
+        }
         throw new Error(`綠界物流 API 連線失敗：${err.message}`);
     }
 
-    const text = await res.text();
     if (!res.ok) {
         console.error('[ecpay-logistics] non-2xx:', { url, status: res.status, body: text.slice(0, 500) });
         throw new Error(`綠界物流 API HTTP ${res.status}：${text.slice(0, 200)}`);
@@ -47,6 +54,12 @@ export async function postLogistics(path, params) {
 export function parseEcpayResponse(text) {
     if (!text) return { rtnCode: null, rtnMsg: '', fields: {} };
     const trimmed = text.trim();
+
+    // 失敗的回應是「代碼|訊息」；訊息裡可能有 = 或 |，整段保留，不當成欄位拆開
+    const failure = /^(\d+)\|([\s\S]*)$/.exec(trimmed);
+    if (failure && failure[1] !== '1') {
+        return { rtnCode: failure[1], rtnMsg: failure[2].trim(), fields: {} };
+    }
 
     if (trimmed.includes('|') && !trimmed.includes('=')) {
         const [rtnCode, rtnMsg = ''] = trimmed.split('|');

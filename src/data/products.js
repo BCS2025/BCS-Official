@@ -1,5 +1,6 @@
 
-import { calculateKeychainPrice } from '../lib/pricing';
+// 帶 .js 副檔名：此檔也會被 Serverless Function（api/_lib/ecpay-payment.js）以 Node ESM 載入
+import { calculateKeychainPrice } from '../lib/pricing.js';
 
 export const PRODUCTS = [
     {

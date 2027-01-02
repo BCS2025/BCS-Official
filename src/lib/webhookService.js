@@ -2,6 +2,7 @@ import { supabase } from './supabaseClient';
 
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 500;
+const KEEPALIVE_MAX_BYTES = 60 * 1024;
 
 function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -44,10 +45,10 @@ async function logFailure(context, payload) {
     }]);
 
     if (error) {
-        // DB 也失敗時，結構化輸出讓部署日誌能夠搜尋
+        // 不輸出 payload：裡面有客人的聯絡資料與訂單憑證
         console.error('[Webhook] FALLBACK FAILED — 通知永久遺失，請手動補查：', {
             context,
-            payload: JSON.stringify(payload),
+            orderId: payload?.orderId,
             dbError: error.message,
         });
     } else {
@@ -60,19 +61,25 @@ async function logFailure(context, payload) {
  *
  * @param {object} payload - 要傳送的 JSON payload
  * @param {string} context - 識別用途標籤（用於日誌與 DB 記錄），例如 'order_notify'
+ * @param {object} [options]
+ * @param {boolean} [options.keepalive] - 送出後可能馬上離開本站（前往付款頁）時設為 true，
+ *                                        瀏覽器換頁後仍會把這個請求送完
  */
-export async function notifyGAS(payload, context = 'webhook') {
+export async function notifyGAS(payload, context = 'webhook', { keepalive = false } = {}) {
     const GAS_URL = import.meta.env.VITE_GAS_WEBHOOK_URL;
     if (!GAS_URL) {
         console.error('[Webhook] VITE_GAS_WEBHOOK_URL 未設定，跳過通知');
         return;
     }
 
+    const body = JSON.stringify(payload);
     const options = {
         method: 'POST',
         mode: 'no-cors',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body,
+        // 瀏覽器規定 keepalive 請求的內容合計不可超過 64 KB，超過會直接失敗，所以大的內容不使用
+        keepalive: keepalive && new TextEncoder().encode(body).length < KEEPALIVE_MAX_BYTES,
     };
 
     try {

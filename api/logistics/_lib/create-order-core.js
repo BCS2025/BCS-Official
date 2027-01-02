@@ -1,4 +1,7 @@
 import { postLogistics } from './ecpay-client.js';
+import { isProductionDeploy } from '../../_lib/site.js';
+import { isLogisticsConsistent } from '../../../src/lib/orderTotals.js';
+import { isTestPaymentRef } from '../../../src/lib/paymentRef.js';
 
 const C2C_SUBTYPES = new Set(['UNIMARTC2C', 'FAMIC2C', 'HILIFEC2C', 'OKMARTC2C']);
 const HOME_SUBTYPES = new Set(['TCAT', 'POST']);
@@ -26,12 +29,31 @@ function sanitizeGoodsName(text) {
     return String(text).replace(GOODS_NAME_FORBIDDEN, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// 綠界的商品名稱上限是 50 個「半形字」：英數算 1、中文與全形符號算 2（也就是 25 個中文字），超過會拒絕建單
+const GOODS_NAME_MAX_WIDTH = 50;
+
+function textWidth(text) {
+    let width = 0;
+    for (const char of text) width += char.codePointAt(0) < 128 ? 1 : char.length * 2;
+    return width;
+}
+
+function clipByWidth(text, maxWidth) {
+    let out = '';
+    let width = 0;
+    for (const char of text) {
+        width += textWidth(char);
+        if (width > maxWidth) break;
+        out += char;
+    }
+    return out.trim();
+}
+
 function buildGoodsName(items) {
     if (!Array.isArray(items) || !items.length) return '比創空間商品';
-    const first = items[0]?.productName || items[0]?.productId || '商品';
+    const first = sanitizeGoodsName(items[0]?.productName || items[0]?.productId || '') || '比創空間商品';
     const extra = items.length > 1 ? `等${items.length}件` : '';
-    const full = sanitizeGoodsName(String(first) + extra);
-    return (full || '比創空間商品').slice(0, 50);
+    return clipByWidth(first, GOODS_NAME_MAX_WIDTH - textWidth(extra)) + extra;
 }
 
 function shortMerchantTradeNo(orderId) {
@@ -49,6 +71,10 @@ function validateOrder(order) {
     if (!subType) throw new Error('訂單未選擇物流方式（缺少 logistics_sub_type）');
 
     const userInfo = order.user_info || {};
+    // 運費依「配送方式」收取：與實際要叫的物流不一致時（例如選自取卻要求宅配），不可自動建單
+    if (userInfo.shippingMethod && !isLogisticsConsistent(userInfo.shippingMethod, subType)) {
+        throw new Error(`配送方式（${String(userInfo.shippingMethod).slice(0, 20)}）與物流子類型（${String(subType).slice(0, 20)}）不一致，請人工確認這張訂單`);
+    }
     const receiverName = userInfo.name || userInfo.customerName;
     const receiverCell = userInfo.cellPhone || userInfo.phone;
     if (!receiverName) throw new Error('訂單缺少收件人姓名');
@@ -133,13 +159,17 @@ export async function createLogisticsOrder(supabase, orderId, serverReplyUrl) {
     }
     const { data: order, error } = await supabase
         .from('orders')
-        .select('id, order_id, user_info, items, total_amount, logistics_id, logistics_sub_type, cvs_store_id, cvs_store_brand')
+        .select('id, order_id, user_info, items, total_amount, logistics_id, logistics_sub_type, cvs_store_id, cvs_store_brand, payment_ref')
         .eq('order_id', orderId)
         .maybeSingle();
     if (error) throw error;
     if (!order) throw new Error(`訂單 ${orderId} 不存在`);
     if (order.logistics_id) {
         return { ok: true, alreadyCreated: true, logisticsId: order.logistics_id };
+    }
+    // 測試環境的付款沒有真的收到錢，正式站不可為它叫件出貨
+    if (isProductionDeploy() && isTestPaymentRef(order.payment_ref)) {
+        throw new Error('這張訂單的付款是測試環境的交易，沒有實際收款，不可建立物流單');
     }
 
     const { subType, receiverName, receiverCell } = validateOrder(order);
@@ -150,31 +180,45 @@ export async function createLogisticsOrder(supabase, orderId, serverReplyUrl) {
         : buildHomePayload(order, subType, receiverName, receiverCell, sender, serverReplyUrl);
 
     const result = await postLogistics('/Express/Create', params);
-    const fields = result.parsed.fields || {};
-    const rtnCode = fields.RtnCode || result.parsed.rtnCode;
+    const { rtnCode: resultFlag, rtnMsg, fields = {} } = result.parsed;
+    const value = (name) => String(fields[name] ?? '').trim();
 
-    if (String(rtnCode) !== '1') {
-        const msg = fields.RtnMsg || result.parsed.rtnMsg || '建立物流單失敗';
-        const err = new Error(`綠界回應 RtnCode=${rtnCode}：${msg}`);
-        err.ecpay = { rtnCode, rtnMsg: msg, raw: result.raw };
+    // 建單成功的回應是「1|欄位…」，失敗是「錯誤代碼|訊息」。
+    // 欄位裡的 RtnCode 是「目前的物流狀態」（例如 300、2001），不是成功與否，不可拿來判斷成敗：
+    // 誤判成失敗，店主會再建一張，變成重複的託運單。
+    // 規格：https://developers.ecpay.com.tw/8809.md、https://developers.ecpay.com.tw/7414.md
+    if (resultFlag !== '1') {
+        const msg = rtnMsg || value('RtnMsg') || '建立物流單失敗';
+        const err = new Error(`綠界回應 ${resultFlag || '格式不明'}：${msg}`);
+        err.ecpay = { rtnCode: resultFlag, rtnMsg: msg, raw: String(result.raw).slice(0, 500) };
         throw err;
     }
 
+    const logisticsId = value('AllPayLogisticsID');
+    if (!logisticsId) {
+        throw new Error('綠界回覆建單成功，但沒有提供物流編號。請先到綠界廠商後台的物流管理確認，避免重複建單');
+    }
+    const paymentNo = value('CVSPaymentNo');
     const update = {
-        logistics_id: fields.AllPayLogisticsID || null,
+        logistics_id: logisticsId,
         logistics_sub_type: subType,
-        logistics_status: rtnCode,
+        logistics_status: value('RtnCode') || null,
         logistics_status_at: new Date().toISOString(),
-        logistics_message: fields.RtnMsg || '建單成功',
-        shipment_no: fields.BookingNote || fields.CVSPaymentNo || null,
-        payment_no: fields.CVSPaymentNo || null,
+        logistics_message: value('RtnMsg') || '建單成功',
+        // 宅配是託運單號；超商是寄貨編號。7-11 的交貨便代碼＝寄貨編號＋驗證碼，
+        // 兩段合起來才查得到貨態，列印託運單也需要驗證碼（見 print-document.js）
+        shipment_no: value('BookingNote') || (paymentNo + value('CVSValidationNo')) || null,
+        payment_no: paymentNo || null,
     };
 
     const { error: updateErr } = await supabase
         .from('orders')
         .update(update)
-        .eq('order_id', orderId);
-    if (updateErr) throw updateErr;
+        .eq('id', order.id);
+    if (updateErr) {
+        // 物流單已經在綠界建立了，只是編號沒寫進訂單：訊息要講清楚，避免店主再建一張
+        throw new Error(`綠界物流單已建立（編號 ${update.logistics_id || '未提供'}），但寫入訂單失敗：${updateErr.message}。請勿重複建單`);
+    }
 
     return {
         ok: true,
@@ -182,7 +226,7 @@ export async function createLogisticsOrder(supabase, orderId, serverReplyUrl) {
         logisticsId: update.logistics_id,
         paymentNo: update.payment_no,
         shipmentNo: update.shipment_no,
-        ecpay: { rtnCode, rtnMsg: update.logistics_message, fields },
+        ecpay: { rtnCode: update.logistics_status, rtnMsg: update.logistics_message, fields },
     };
 }
 

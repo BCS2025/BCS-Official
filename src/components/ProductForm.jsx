@@ -4,21 +4,12 @@ import { Input } from './ui/Input';
 import { Select } from './ui/Select';
 import { VisualOptionSelector } from './ui/VisualOptionSelector';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from './ui/Card';
+import { repairItem } from '../lib/cartItems.js';
 import { formatCurrency } from '../lib/pricing';
+import { getFieldDefault } from '../lib/productPricing.js';
 import { Loader2 } from 'lucide-react';
 
 import { supabase } from '../lib/supabaseClient';
-
-// Select 欄位沒有 defaultValue 時，自動補第一個 option 的 value。
-// 避免 React state 為空字串（""）卻在 UI 上顯示第一個選項的假象，
-// 導致 RPC 的 match_condition 永遠匹配不到 recipe → 誤回 9999「庫存充足」。
-function getFieldDefault(field) {
-    if (field.defaultValue) return field.defaultValue;
-    if (field.type === 'select' && field.options?.length > 0) {
-        return field.options[0].value;
-    }
-    return '';
-}
 
 function buildFormDefaults(product) {
     const defaults = { quantity: 1, price: 0 };
@@ -40,7 +31,7 @@ const hasAdminProofFieldConflict = (product) =>
 export default function ProductForm({ product, onAddToCart, initialData = null, onCancelEdit, cart = [] }) {
 
     const [formData, setFormData] = useState(() => {
-        if (initialData) return { ...initialData };
+        if (initialData) return repairItem(product, initialData);
         return buildFormDefaults(product);
     });
 
@@ -143,7 +134,7 @@ export default function ProductForm({ product, onAddToCart, initialData = null, 
     // Reset form when initialData changes
     useEffect(() => {
         if (initialData) {
-            setFormData({ ...initialData });
+            setFormData(repairItem(product, initialData));
         } else {
             setFormData(buildFormDefaults(product));
         }

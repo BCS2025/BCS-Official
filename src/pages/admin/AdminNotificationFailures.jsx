@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import { AlertTriangle, RefreshCw, Trash2, CheckCircle, Loader2 } from 'lucide-react';
+import { fetchFailureRecords } from '../../lib/adminOrderActions';
+import { adminActionErrorMessage, clearFailuresConfirmText, deleteFailureConfirmText, sortFailures } from '../../lib/adminOrderView';
 import { supabase } from '../../lib/supabaseClient';
 
-const CONTEXT_LABELS = {
-    order_notify: '訂單通知',
-    custom_quote: '報價通知',
-    registration: '報名通知',
-    webhook: 'Webhook',
+const KINDS = {
+    payment: { label: '金流異常', badge: 'bg-red-600 text-white', card: 'border-red-300' },
+    logistics: { label: '物流異常', badge: 'bg-purple-100 text-purple-800', card: 'border-purple-200' },
+    notification: { label: '通知未送出', badge: 'bg-yellow-100 text-yellow-800', card: 'border-gray-200' },
 };
 
 function formatDate(iso) {
@@ -15,74 +16,149 @@ function formatDate(iso) {
     return d.toLocaleString('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
+/** 刪除指定的紀錄；資料庫沒有刪掉任何一筆時視為失敗（沒有權限時資料庫不會回報錯誤，只是不刪） */
+async function deleteRecords(ids) {
+    const { data, error } = await supabase.from('notification_failures').delete().in('id', ids).select('id');
+    if (error) throw error;
+    if (!data?.length) throw new Error('資料庫沒有刪除任何紀錄（可能已被刪除，或目前的帳號沒有權限）。');
+}
+
+function FailureCard({ record, isDeleting, onDelete }) {
+    const { failedAt, info } = record;
+    const [isExpanded, setIsExpanded] = useState(false);
+    const kind = KINDS[info.kind];
+
+    return (
+        <div className={`bg-white border rounded-xl overflow-hidden ${kind.card}`}>
+            <div className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-4">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                        <span className={`text-xs font-bold px-2.5 py-1 rounded-full flex-shrink-0 ${kind.badge}`}>{kind.label}</span>
+                        <h2 className="font-bold text-gray-900">{info.label}</h2>
+                        <span className="text-sm text-gray-500">{formatDate(failedAt)}</span>
+                    </div>
+                    <button
+                        onClick={() => onDelete(record)}
+                        disabled={isDeleting}
+                        className="flex flex-shrink-0 items-center gap-1 rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    >
+                        {isDeleting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
+                        已處理，刪除
+                    </button>
+                </div>
+
+                <dl className="grid grid-cols-[4.5rem_1fr] gap-y-1 text-sm">
+                    <dt className="text-gray-500">發生什麼</dt>
+                    <dd className="text-gray-800">{info.meaning}</dd>
+                    <dt className="text-gray-500">該怎麼做</dt>
+                    <dd className="font-medium text-gray-900">{info.advice}</dd>
+                </dl>
+
+                {info.facts.length > 0 && (
+                    <dl className="flex flex-wrap gap-x-6 gap-y-1 rounded-lg bg-gray-50 p-3 text-sm">
+                        {info.facts.map(fact => (
+                            <div key={fact.label} className="flex min-w-0 gap-2">
+                                <dt className="flex-shrink-0 text-gray-500">{fact.label}</dt>
+                                <dd className="break-all font-medium text-gray-800">{fact.value}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                )}
+
+                {info.untrustedNote && <p className="text-xs text-gray-500">{info.untrustedNote}</p>}
+
+                <button
+                    onClick={() => setIsExpanded(prev => !prev)}
+                    aria-expanded={isExpanded}
+                    className="text-xs text-blue-600 hover:text-blue-800"
+                >
+                    {isExpanded ? '收起完整資料' : '展開完整資料'}
+                </button>
+            </div>
+
+            {isExpanded && (
+                <div className="border-t border-gray-100 bg-gray-50 p-4">
+                    <p className="text-xs text-gray-500 mb-2 font-mono font-bold">{info.contextText}</p>
+                    <pre className="text-xs font-mono text-gray-700 whitespace-pre-wrap break-all bg-white border border-gray-200 rounded-lg p-3">
+                        {info.payloadText}
+                    </pre>
+                </div>
+            )}
+        </div>
+    );
+}
+
 export const AdminNotificationFailures = () => {
     const [items, setItems] = useState([]);
+    const [isTruncated, setIsTruncated] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
-    const [expandedId, setExpandedId] = useState(null);
+    const [loadError, setLoadError] = useState(null);
     const [deletingId, setDeletingId] = useState(null);
 
     useEffect(() => { load(); }, []);
 
     async function load() {
         setIsLoading(true);
+        setLoadError(null);
         try {
-            const { data, error } = await supabase
-                .from('notification_failures')
-                .select('*')
-                .order('failed_at', { ascending: false })
-                .limit(100);
-            if (error) throw error;
-            setItems(data || []);
+            const { records, truncated } = await fetchFailureRecords();
+            setItems(sortFailures(records));
+            setIsTruncated(truncated);
         } catch (e) {
-            console.error(e);
+            console.error('Failed to load failure records:', e);
+            setItems([]);
+            setLoadError(adminActionErrorMessage(e, '讀取失敗，請稍後再試。'));
         } finally {
             setIsLoading(false);
         }
     }
 
-    async function handleDelete(id) {
-        if (!confirm('確定標記此筆為已處理並刪除？')) return;
+    async function handleDelete(record) {
+        if (!confirm(deleteFailureConfirmText(record))) return;
+        const { id } = record;
         setDeletingId(id);
         try {
-            const { error } = await supabase.from('notification_failures').delete().eq('id', id);
-            if (error) throw error;
+            await deleteRecords([id]);
             setItems(prev => prev.filter(i => i.id !== id));
         } catch (e) {
-            alert('刪除失敗：' + e.message);
+            console.error('Failed to delete a failure record:', e);
+            alert(`刪除失敗：${adminActionErrorMessage(e)}`);
         } finally {
             setDeletingId(null);
         }
     }
 
     async function handleDeleteAll() {
-        if (!confirm(`確定清除全部 ${items.length} 筆失敗記錄？`)) return;
+        if (!confirm(clearFailuresConfirmText(items))) return;
         try {
-            const ids = items.map(i => i.id);
-            const { error } = await supabase.from('notification_failures').delete().in('id', ids);
-            if (error) throw error;
-            setItems([]);
+            await deleteRecords(items.map(i => i.id));
         } catch (e) {
-            alert('清除失敗：' + e.message);
+            console.error('Failed to clear failure records:', e);
+            alert(`清除失敗：${adminActionErrorMessage(e)}`);
         }
+        await load();
     }
+
+    const paymentCount = items.filter(item => item.info.kind === 'payment').length;
 
     return (
         <div>
             {/* Header */}
-            <div className="flex items-center justify-between mb-8">
+            <div className="flex items-start justify-between gap-4 mb-8">
                 <div>
                     <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-                        <AlertTriangle size={22} className="text-amber-500" />
-                        通知失敗記錄
+                        <AlertTriangle size={22} className="text-red-500" />
+                        通知失敗與異常記錄
                     </h1>
                     <p className="text-sm text-gray-500 mt-1">
-                        GAS Webhook 重試失敗後的 fallback 記錄，確認後手動補送並刪除。
+                        這裡列出需要您處理的事：金流與物流的異常，以及沒有成功送出的通知。處理完成後，請刪除該筆紀錄。
                     </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-shrink-0 items-center gap-2">
                     <button
                         onClick={load}
-                        className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm"
+                        disabled={isLoading}
+                        className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm disabled:opacity-50"
                     >
                         <RefreshCw size={15} /> 重新整理
                     </button>
@@ -97,86 +173,39 @@ export const AdminNotificationFailures = () => {
                 </div>
             </div>
 
-            {/* Stats banner */}
-            {!isLoading && (
-                <div className={`rounded-xl p-4 mb-6 flex items-center gap-3 ${items.length === 0
-                    ? 'bg-green-50 border border-green-200'
-                    : 'bg-amber-50 border border-amber-200'}`}>
-                    {items.length === 0 ? (
-                        <>
-                            <CheckCircle size={20} className="text-green-600 flex-shrink-0" />
-                            <p className="text-sm text-green-800 font-medium">目前無失敗通知，所有 Webhook 運作正常。</p>
-                        </>
-                    ) : (
-                        <>
-                            <AlertTriangle size={20} className="text-amber-600 flex-shrink-0" />
-                            <p className="text-sm text-amber-900 font-medium">
-                                共有 <span className="font-black">{items.length}</span> 筆通知失敗記錄，請確認後手動補送。
-                            </p>
-                        </>
-                    )}
-                </div>
-            )}
-
-            {/* Loading */}
             {isLoading && (
                 <div className="flex justify-center py-20">
-                    <Loader2 size={28} className="animate-spin text-amber-500" />
+                    <Loader2 size={28} className="animate-spin text-gray-400" />
                 </div>
             )}
 
-            {/* List */}
-            {!isLoading && items.length > 0 && (
-                <div className="space-y-3">
-                    {items.map(item => (
-                        <div key={item.id} className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-                            {/* Row */}
-                            <div className="flex items-center justify-between p-4 gap-4">
-                                <div className="flex items-center gap-3 flex-1 min-w-0">
-                                    <span className="inline-block bg-amber-100 text-amber-800 text-xs font-bold px-2.5 py-1 rounded-full flex-shrink-0">
-                                        {CONTEXT_LABELS[item.context] || item.context}
-                                    </span>
-                                    <span className="text-sm text-gray-500 flex-shrink-0">
-                                        {formatDate(item.failed_at)}
-                                    </span>
-                                    <span className="text-sm text-gray-400 truncate">
-                                        {item.payload && typeof item.payload === 'object'
-                                            ? (item.payload.customerName || item.payload.parentName || item.payload.orderId || JSON.stringify(item.payload).slice(0, 60) + '...')
-                                            : String(item.payload || '').slice(0, 60)}
-                                    </span>
-                                </div>
-                                <div className="flex items-center gap-2 flex-shrink-0">
-                                    <button
-                                        onClick={() => setExpandedId(expandedId === item.id ? null : item.id)}
-                                        className="text-xs text-blue-600 hover:text-blue-800 px-2 py-1 rounded hover:bg-blue-50"
-                                    >
-                                        {expandedId === item.id ? '收起' : '展開 payload'}
-                                    </button>
-                                    <button
-                                        onClick={() => handleDelete(item.id)}
-                                        disabled={deletingId === item.id}
-                                        className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
-                                        title="標記已處理並刪除"
-                                    >
-                                        {deletingId === item.id
-                                            ? <Loader2 size={16} className="animate-spin" />
-                                            : <CheckCircle size={16} />}
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Payload detail */}
-                            {expandedId === item.id && (
-                                <div className="border-t border-gray-100 bg-gray-50 p-4">
-                                    <p className="text-xs text-gray-500 mb-2 font-mono font-bold">PAYLOAD</p>
-                                    <pre className="text-xs font-mono text-gray-700 whitespace-pre-wrap break-all bg-white border border-gray-200 rounded-lg p-3">
-                                        {JSON.stringify(item.payload, null, 2)}
-                                    </pre>
-                                </div>
-                            )}
-                        </div>
-                    ))}
+            {!isLoading && loadError && (
+                <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+                    <p className="font-bold">無法讀取紀錄，不代表沒有異常。</p>
+                    <p className="mt-1">{loadError}</p>
                 </div>
+            )}
+
+            {!isLoading && !loadError && items.length === 0 && (
+                <div className="flex items-center gap-3 rounded-xl border border-green-200 bg-green-50 p-4">
+                    <CheckCircle size={20} className="text-green-600 flex-shrink-0" />
+                    <p className="text-sm text-green-800 font-medium">目前沒有需要處理的紀錄。</p>
+                </div>
+            )}
+
+            {!isLoading && items.length > 0 && (
+                <>
+                    <p className="mb-4 text-sm text-gray-700">
+                        共 <span className="font-black">{items.length}</span> 筆
+                        {isTruncated && '（較早的紀錄沒有列出，處理完這些之後請重新整理）'}
+                        {paymentCount > 0 && <span className="font-bold text-red-700">，其中 {paymentCount} 筆是金流異常，請優先處理</span>}。
+                    </p>
+                    <div className="space-y-3">
+                        {items.map(item => (
+                            <FailureCard key={item.id} record={item} isDeleting={deletingId === item.id} onDelete={handleDelete} />
+                        ))}
+                    </div>
+                </>
             )}
         </div>
     );

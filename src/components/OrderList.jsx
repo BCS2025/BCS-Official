@@ -44,7 +44,8 @@ export default function OrderList({ items, products = [], onEdit, onDelete }) {
                     if (field.condition && !field.condition(item)) return null;
 
                     if (field.type === 'file') {
-                        let displayName = '已選擇檔案';
+                        // 重新整理頁面後，存在瀏覽器裡的檔案只剩空殼，要請客人重新選擇
+                        let displayName = '需要重新選擇檔案';
                         if (value instanceof File) displayName = value.name;
                         else if (typeof value === 'string') displayName = '已上傳圖檔';
 

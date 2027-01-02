@@ -1,17 +1,32 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { mergeStoredCart } from '../lib/cartItems';
+import { createCartStorage } from '../lib/cartStorage';
 
 export function useCart() {
     const navigate = useNavigate();
 
-    const [cart, setCart] = useState(() => {
-        const savedCart = localStorage.getItem('cart');
-        return savedCart ? JSON.parse(savedCart) : [];
-    });
+    const [storage] = useState(() => createCartStorage());
+    const [cart, setCart] = useState(() => storage.read() ?? []);
 
+    useEffect(() => { storage.save(cart); }, [cart, storage]);
+
+    // 客人可能同時開著兩個分頁：一個分頁結帳或修改購物車後，另一個也要跟著更新，否則同樣的商品會再送出一次。
+    // 按「上一頁」由瀏覽器快取還原的畫面同理。
     useEffect(() => {
-        localStorage.setItem('cart', JSON.stringify(cart));
-    }, [cart]);
+        const sync = () => {
+            const stored = storage.read();
+            if (stored) setCart(current => mergeStoredCart(current, stored));
+        };
+        const onStorage = (event) => { if (event.key === storage.key || event.key === null) sync(); };
+        const onPageShow = (event) => { if (event.persisted) sync(); };
+        window.addEventListener('storage', onStorage);
+        window.addEventListener('pageshow', onPageShow);
+        return () => {
+            window.removeEventListener('storage', onStorage);
+            window.removeEventListener('pageshow', onPageShow);
+        };
+    }, [storage]);
 
     const handleAddToCart = (item, products) => {
         let newCart = [...cart];

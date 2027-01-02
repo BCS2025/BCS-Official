@@ -1,11 +1,13 @@
 import { getSupabaseAdmin } from '../_lib/linepay.js';
 import { postLogistics } from './_lib/ecpay-client.js';
+import { describeLogisticsStatus } from '../../src/lib/logisticsStatus.js';
 
 // refresh 節流：同一訂單在此秒數內重複 refresh，直接回 cache，不再呼叫綠界。
 // 設為 25s 與前端 30s polling 對齊（略小以容許時間誤差）。
 const THROTTLE_SECONDS = 25;
 
 export default async function handler(req, res) {
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     if (req.method !== 'POST' && req.method !== 'GET') {
         res.setHeader('Allow', 'GET, POST');
         return res.status(405).json({ error: 'Method not allowed' });
@@ -15,13 +17,15 @@ export default async function handler(req, res) {
     const orderId = params.orderId;
     const refresh = String(params.refresh || '').toLowerCase() === 'true';
 
-    if (!orderId) return res.status(400).json({ error: '缺少 orderId' });
+    if (typeof orderId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(orderId)) {
+        return res.status(400).json({ error: '訂單編號格式不正確' });
+    }
 
     try {
         const supabase = getSupabaseAdmin();
         const { data: order, error } = await supabase
             .from('orders')
-            .select('order_id, logistics_id, logistics_sub_type, logistics_status, logistics_status_at, logistics_message, shipment_no, payment_no, cvs_store_name, cvs_store_brand, cvs_store_address')
+            .select('order_id, logistics_id, logistics_sub_type, logistics_status, logistics_status_at, logistics_message, shipment_no, payment_no, cvs_store_name, cvs_store_address')
             .eq('order_id', orderId)
             .maybeSingle();
         if (error) throw error;
@@ -57,9 +61,11 @@ export default async function handler(req, res) {
         });
         const fields = result.parsed.fields || {};
         const newStatus = fields.LogisticsStatus || fields.RtnCode || order.logistics_status;
-        const newMsg = fields.LogisticsStatusMsg || fields.RtnMsg || order.logistics_message;
 
         if (newStatus && String(newStatus) !== String(order.logistics_status)) {
+            // 查詢結果只有狀態代碼、沒有說明文字：沿用舊說明會與新狀態互相矛盾
+            const newMsg = fields.LogisticsStatusMsg || fields.RtnMsg
+                || describeLogisticsStatus(order.logistics_sub_type, newStatus);
             const { error: updateErr } = await supabase
                 .from('orders')
                 .update({
@@ -85,12 +91,11 @@ export default async function handler(req, res) {
             ok: true,
             hasLogisticsOrder: true,
             order,
-            ecpay: { rtnCode: result.parsed.rtnCode, fields },
             source: 'fresh',
         });
     } catch (err) {
         console.error('[logistics/query-status] 例外：', err);
-        return res.status(500).json({ error: err.message || '查詢物流狀態失敗' });
+        return res.status(500).json({ error: '查詢物流狀態失敗，請稍後再試' });
     }
 }
 

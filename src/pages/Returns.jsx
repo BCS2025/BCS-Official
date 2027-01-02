@@ -19,7 +19,7 @@ export default function Returns() {
                         為保障您的消費權益，比創空間依《消費者保護法》及相關法規制定以下退換貨規範。請於申請退換貨前詳閱本政策。
                     </p>
                     <p className="text-xs text-bcs-muted mt-4">
-                        最後更新日期：2026-04-21
+                        最後更新日期：2026-12-29
                     </p>
                 </div>
             </section>
@@ -94,7 +94,7 @@ export default function Returns() {
                             <strong>驗收確認</strong>：本站收到商品後 3 個工作天內完成驗收。
                         </li>
                         <li>
-                            <strong>完成退款／換貨</strong>：驗收通過後，退款將於 7 個工作天內完成；換貨則安排重新出貨。
+                            <strong>完成退款／換貨</strong>：驗收通過後，退款將於 7 個工作天內完成（LINE Pay 與信用卡訂單之實際入帳時程，另依第七條說明）；換貨則安排重新出貨。
                         </li>
                     </ol>
                 </Block>
@@ -113,6 +113,8 @@ export default function Returns() {
                     <ul>
                         <li><strong>ATM／銀行轉帳訂單</strong>：退款將匯回原付款帳戶或您指定之帳戶，於驗收通過後 <strong>7 個工作天內</strong>完成；申請時請提供戶名、銀行、帳號以利匯款。</li>
                         <li><strong>LINE Pay 訂單</strong>：透過 LINE Pay 原管道辦理退款，由 LINE Pay 將款項退回您原支付之連結信用卡或 LINE Pay Money 餘額；實際入帳時程依 LINE Pay 及發卡銀行作業而定，一般為 <strong>3–14 個工作天</strong>。</li>
+                        <li><strong>信用卡訂單</strong>：退款一律退回您原刷卡之信用卡，不退現金，亦不另收手續費；款項實際入帳時間依發卡銀行作業而定，一般約為 <strong>7–14 個工作天</strong>。</li>
+                        <li><strong>重複扣款</strong>：如同一筆訂單遭重複扣款，本站將全額退還多扣之款項，並依上述各付款方式之退款管道退回。</li>
                         <li>退款金額為您實際支付之金額，扣除已使用之優惠折扣；如因退貨使訂單不再符合免運門檻，將按比例調整應退金額。</li>
                         <li>發票處理：本站將於退款時同步辦理發票作廢或開立折讓單，請勿自行銷毀原發票。</li>
                     </ul>

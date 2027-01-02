@@ -36,7 +36,7 @@ export default function Terms() {
                         歡迎使用比創空間（bcs.tw）所提供之服務。請您於使用本網站前詳細閱讀以下條款。當您完成訂購、報名或使用本網站任何功能時，即視為已閱讀、瞭解並同意接受本條款全部內容之拘束。
                     </p>
                     <p className="text-xs text-bcs-muted mt-4">
-                        最後更新日期：2026-04-21
+                        最後更新日期：2026-12-29
                     </p>
                 </div>
             </section>
@@ -116,13 +116,20 @@ export default function Terms() {
                     </Block>
 
                     <Block id="payment" title="六、付款方式">
-                        <p>本站目前提供以下付款方式，您可於結帳時擇一使用：</p>
+                        <p>本站目前提供以下付款方式，您可於結帳時擇一使用；實際可選用之方式以結帳頁面顯示者為準：</p>
                         <ul>
                             <li><strong>ATM／銀行轉帳</strong>：訂單送出後，本站將提供轉帳帳號（含銀行代碼、帳號、金額）；請您於 <strong>3 個工作天內</strong>完成匯款，並回覆匯款後 5 碼帳號以利對帳，逾期未付款之訂單將自動取消。</li>
                             <li><strong>LINE Pay</strong>：結帳時選擇 LINE Pay，系統將導引您前往 LINE Pay 完成付款；付款成功並由 LINE Pay 回傳授權後，本站將立即確認訂單。</li>
+                            <li><strong>信用卡（一次付清）</strong>：結帳時選擇信用卡，系統將導引您前往綠界科技（ECPay）之付款頁面輸入卡號並完成付款，發卡銀行可能要求進行 3D 驗證（簡訊驗證碼）；付款成功並由綠界科技回傳授權結果後，本站將確認訂單、安排製作，並寄出付款成功通知信。
+                                <ul>
+                                    <li>使用信用卡付款，本站<strong>不加收任何手續費</strong>，亦不設最低或最高刷卡金額限制。</li>
+                                    <li>目前接受台灣發卡銀行核發之信用卡；海外發行之卡片可能無法完成交易。本站不提供分期付款。</li>
+                                    <li>若不確定是否已扣款成功，請先透過官方 LINE 或客服信箱與本站確認，<strong>請勿重複付款</strong>；如同一筆訂單遭重複扣款，本站將全額退還多扣之款項。</li>
+                                </ul>
+                            </li>
                         </ul>
                         <p className="text-sm bg-bcs-gray border border-bcs-border rounded-lg p-4">
-                            本站目前<strong>尚未提供信用卡直接刷卡、ECPay、NewebPay 等其他第三方金流</strong>服務；若未來開通，將另行於付款頁面與本條款公告。LINE Pay 交易之金流處理、授權、退款皆由 LINE Pay 官方執行，本站不儲存您的信用卡或支付帳戶資料。
+                            信用卡交易之金流處理與授權由<strong>綠界科技（ECPay）</strong>執行，卡號僅於綠界科技之付款頁面輸入，<strong>本站不會取得、也不會儲存您的卡號</strong>。LINE Pay 交易之金流處理、授權、退款皆由 LINE Pay 官方執行，本站不儲存您的信用卡或支付帳戶資料。各付款方式之退款方式與時程，請參閱 <Link to="/returns" className="text-store-500 font-semibold hover:text-store-700 underline">退換貨政策</Link>第七條。
                         </p>
                     </Block>
 
