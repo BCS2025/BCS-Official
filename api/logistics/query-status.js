@@ -1,10 +1,38 @@
 import { getSupabaseAdmin } from '../_lib/linepay.js';
 import { postLogistics } from './_lib/ecpay-client.js';
-import { describeLogisticsStatus } from '../../src/lib/logisticsStatus.js';
+import { describeLogisticsStatus, logisticsMilestone } from '../../src/lib/logisticsStatus.js';
 
 // refresh 節流：同一訂單在此秒數內重複 refresh，直接回 cache，不再呼叫綠界。
 // 設為 25s 與前端 30s polling 對齊（略小以容許時間誤差）。
 const THROTTLE_SECONDS = 25;
+
+// 貨件已經交給物流商之後的階段
+const HANDED_OVER = new Set(['shipped', 'inTransit', 'arrived', 'delivered']);
+
+/**
+ * 回給查詢者的內容。這個端點不需要登入也不需要訂單憑證，所以只提供配送進度與取件門市：
+ *   - 不回傳綠界物流編號與寄貨編號（payment_no）。
+ *   - 託運編號要等貨件交給物流商之後才回傳。寄出之前的編號是寄件人辦理寄件用的，
+ *     只有後台需要；寄出之後它只剩查詢貨態的用途，客人也已經在出貨通知信裡收到。
+ *   - 不在正常配送流程內的狀態（退件、異常）一律不回傳，畫面會請客人參考通知信。
+ */
+export function publicLogisticsView(order) {
+    const milestone = logisticsMilestone(order.logistics_sub_type, order.logistics_status);
+    const handedOver = HANDED_OVER.has(milestone);
+    const notYetShipped = !order.logistics_status || milestone === 'created';
+    return {
+        order_id: order.order_id,
+        logistics_sub_type: order.logistics_sub_type,
+        logistics_status: order.logistics_status,
+        logistics_status_at: order.logistics_status_at,
+        logistics_message: order.logistics_message,
+        cvs_store_name: order.cvs_store_name,
+        cvs_store_address: order.cvs_store_address,
+        shipment_no: handedOver ? (order.shipment_no || null) : null,
+        // 給畫面決定「託運編號」那一行怎麼寫：visible 已提供、before_shipping 尚未寄出、withheld 其他狀態不提供
+        shipment_no_state: handedOver ? 'visible' : (notYetShipped ? 'before_shipping' : 'withheld'),
+    };
+}
 
 export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
@@ -25,7 +53,7 @@ export default async function handler(req, res) {
         const supabase = getSupabaseAdmin();
         const { data: order, error } = await supabase
             .from('orders')
-            .select('order_id, logistics_id, logistics_sub_type, logistics_status, logistics_status_at, logistics_message, shipment_no, payment_no, cvs_store_name, cvs_store_address')
+            .select('order_id, logistics_id, logistics_sub_type, logistics_status, logistics_status_at, logistics_message, shipment_no, cvs_store_name, cvs_store_address')
             .eq('order_id', orderId)
             .maybeSingle();
         if (error) throw error;
@@ -35,12 +63,12 @@ export default async function handler(req, res) {
             return res.status(200).json({
                 ok: true,
                 hasLogisticsOrder: false,
-                order,
+                order: publicLogisticsView(order),
             });
         }
 
         if (!refresh) {
-            return res.status(200).json({ ok: true, hasLogisticsOrder: true, order, source: 'cache' });
+            return res.status(200).json({ ok: true, hasLogisticsOrder: true, order: publicLogisticsView(order), source: 'cache' });
         }
 
         // 節流：同一訂單在 THROTTLE_SECONDS 內重複 refresh，直接回 cache，不再打綠界。
@@ -52,7 +80,7 @@ export default async function handler(req, res) {
             .maybeSingle();
         const lastCheckedMs = chk?.logistics_checked_at ? new Date(chk.logistics_checked_at).getTime() : 0;
         if (lastCheckedMs && (Date.now() - lastCheckedMs) < THROTTLE_SECONDS * 1000) {
-            return res.status(200).json({ ok: true, hasLogisticsOrder: true, order, source: 'cache', throttled: true });
+            return res.status(200).json({ ok: true, hasLogisticsOrder: true, order: publicLogisticsView(order), source: 'cache', throttled: true });
         }
 
         const result = await postLogistics('/Helper/QueryLogisticsTradeInfo/V5', {
@@ -90,7 +118,7 @@ export default async function handler(req, res) {
         return res.status(200).json({
             ok: true,
             hasLogisticsOrder: true,
-            order,
+            order: publicLogisticsView(order),
             source: 'fresh',
         });
     } catch (err) {

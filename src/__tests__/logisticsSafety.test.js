@@ -369,13 +369,87 @@ describe('公開的物流進度查詢', () => {
         seed({ logistics_id: LOGISTICS_ID });
         const res = await query({ orderId: ORDER_ID, refresh: 'true' });
         expect(res.statusCode).toBe(200);
-        expect(res.body.order).toMatchObject({ order_id: ORDER_ID, logistics_id: LOGISTICS_ID });
+        expect(res.body).toMatchObject({ hasLogisticsOrder: true, order: { order_id: ORDER_ID } });
         const text = JSON.stringify(res.body);
-        for (const secret of ['王小明', '0912345678', 'buyer@example.com', ROW_ID, 'BC123456', '560', 'MerchantID']) {
+        for (const secret of ['王小明', '0912345678', 'buyer@example.com', ROW_ID, 'BC123456', '560', 'MerchantID', LOGISTICS_ID]) {
             expect(text, secret).not.toContain(secret);
         }
+        expect(Object.keys(res.body.order).sort()).toEqual([
+            'cvs_store_address', 'cvs_store_name', 'logistics_message', 'logistics_status', 'logistics_status_at',
+            'logistics_sub_type', 'order_id', 'shipment_no', 'shipment_no_state',
+        ]);
         expect(res.body.ecpay).toBeUndefined();
         expect(res.headers['cache-control']).toContain('no-store');
+    });
+
+    // 寄出前的編號是寄件人辦理寄件用的，只有後台需要；這個端點要等貨件交給物流商之後才提供託運編號
+    describe('託運編號只在貨件交給物流商之後提供', () => {
+        const SEVEN = { logistics_id: LOGISTICS_ID, logistics_sub_type: 'UNIMARTC2C', payment_no: 'D8879079', shipment_no: 'D88790793890' };
+
+        it.each([
+            ['7-11，綠界剛收到訂單', { ...SEVEN, logistics_status: '300' }],
+            ['7-11，還沒有任何狀態', { ...SEVEN, logistics_status: null }],
+            ['全家，等待寄件', { logistics_id: LOGISTICS_ID, logistics_sub_type: 'FAMIC2C', logistics_status: '300', payment_no: '16000600456', shipment_no: '16000600456' }],
+            ['萊爾富，建單成功', { logistics_id: LOGISTICS_ID, logistics_sub_type: 'HILIFEC2C', logistics_status: '2001', payment_no: '26SU313527602', shipment_no: '26SU313527602' }],
+            ['黑貓，尚未取件', { logistics_id: LOGISTICS_ID, logistics_sub_type: 'TCAT', logistics_status: '300', shipment_no: '100832490021' }],
+            ['郵局，尚未交寄', { logistics_id: LOGISTICS_ID, logistics_sub_type: 'POST', logistics_status: '320', shipment_no: '02535012345678110003' }],
+        ])('%s → 不提供', async (_label, saved) => {
+            for (const method of ['GET', 'POST']) {
+                seed(saved);
+                const res = await run(queryStatusHandler, method === 'GET' ? { method, query: { orderId: ORDER_ID } } : { method, body: { orderId: ORDER_ID } });
+                expect(res.statusCode).toBe(200);
+                expect(res.body.order).toMatchObject({ shipment_no: null, shipment_no_state: 'before_shipping' });
+                const text = JSON.stringify(res.body);
+                for (const secret of [saved.shipment_no, saved.payment_no, '3890', LOGISTICS_ID].filter(Boolean)) {
+                    expect(text, `${method} ${secret}`).not.toContain(secret);
+                }
+            }
+        });
+
+        it.each([
+            ['7-11 門市已收件', { ...SEVEN, logistics_status: '2068' }, 'D88790793890'],
+            ['7-11 到店待取', { ...SEVEN, logistics_status: '2073' }, 'D88790793890'],
+            ['7-11 已取貨', { ...SEVEN, logistics_status: '2067' }, 'D88790793890'],
+            ['全家已寄件', { logistics_id: LOGISTICS_ID, logistics_sub_type: 'FAMIC2C', logistics_status: '3032', payment_no: '16000600456', shipment_no: '16000600456' }, '16000600456'],
+            ['黑貓配送中', { logistics_id: LOGISTICS_ID, logistics_sub_type: 'TCAT', logistics_status: '3006', shipment_no: '100832490021' }, '100832490021'],
+            ['郵局已交寄', { logistics_id: LOGISTICS_ID, logistics_sub_type: 'POST', logistics_status: '3301', shipment_no: '02535012345678110003' }, '02535012345678110003'],
+        ])('%s → 提供託運編號，仍不提供綠界物流編號', async (_label, saved, shipmentNo) => {
+            seed(saved);
+            const res = await query({ orderId: ORDER_ID });
+            expect(res.body.order).toMatchObject({ shipment_no: shipmentNo, shipment_no_state: 'visible' });
+            expect(res.body.order).not.toHaveProperty('payment_no');
+            expect(res.body.order).not.toHaveProperty('logistics_id');
+            expect(Object.values(res.body.order)).not.toContain(LOGISTICS_ID);
+        });
+
+        it.each([['2074'], ['9999'], ['退件']])('不在正常配送流程內的狀態 %s → 不提供', async (logistics_status) => {
+            seed({ ...SEVEN, logistics_status });
+            const res = await query({ orderId: ORDER_ID });
+            expect(res.body.order).toMatchObject({ shipment_no: null, shipment_no_state: 'withheld' });
+            expect(JSON.stringify(res.body)).not.toContain('D8879079');
+        });
+
+        it('向綠界更新後變成到店待取 → 同一次回應就提供', async () => {
+            seed({ ...SEVEN, logistics_status: '300' });
+            const res = await query({ orderId: ORDER_ID, refresh: 'true' });
+            expect(res.body).toMatchObject({ source: 'fresh', order: { logistics_status: '2073', shipment_no: 'D88790793890', shipment_no_state: 'visible' } });
+        });
+
+        it('短時間內重複更新（快取）也套用同樣的規則', async () => {
+            seed({ ...SEVEN, logistics_status: '300' });
+            ecpay = { body: QUERIED.replace('2073', '300') };
+            await query({ orderId: ORDER_ID, refresh: 'true' });
+            const again = await query({ orderId: ORDER_ID, refresh: 'true' });
+            expect(again.body).toMatchObject({ throttled: true, order: { shipment_no: null, shipment_no_state: 'before_shipping' } });
+            expect(JSON.stringify(again.body)).not.toContain('D8879079');
+        });
+
+        it('還沒有物流單 → 不回傳任何編號', async () => {
+            seed({ logistics_id: null, shipment_no: null, payment_no: null });
+            const res = await query({ orderId: ORDER_ID });
+            expect(res.body).toMatchObject({ hasLogisticsOrder: false, order: { order_id: ORDER_ID, shipment_no: null, shipment_no_state: 'before_shipping' } });
+            expect(res.body.order).not.toHaveProperty('logistics_id');
+        });
     });
 
     it('查詢結果只有狀態代碼 → 說明文字跟著更新，不會與舊說明互相矛盾', async () => {
