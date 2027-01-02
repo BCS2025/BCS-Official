@@ -34,6 +34,23 @@
   <meta name="twitter:description" content="一個空間，三種可能。販創所、鍛造工坊、創客世界，台南永康在地品牌。" />
   <meta name="twitter:image" content="https://www.bcs.tw/og-image.png" />
 
+  <!--
+    付款結果頁的訂單憑證（網址 # 之後的 receipt）：
+    必須排在所有分析工具之前。先收進記憶體、立刻從網址列移除，
+    GA／Vercel Analytics 等第三方程式就不會讀到它。讀取端在 src/lib/paymentService.js。
+  -->
+  <script>
+    (function () {
+      try {
+        if (!/^\/store\/payment\/result\/?$/.test(window.location.pathname)) return;
+        var match = /^#receipt=([0-9a-fA-F-]{36})$/.exec(window.location.hash);
+        if (!match) return;
+        window.__bcsReceipt = match[1];
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      } catch (e) { /* 讀不到就維持原狀，由付款結果頁處理 */ }
+    })();
+  </script>
+
   <!-- Google Analytics 4 -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-TV8ZLGNE5N"></script>
   <script>

@@ -1,12 +1,9 @@
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { ChevronUp } from 'lucide-react';
+import { refreshCart } from './lib/checkoutFlow';
 import { fetchProducts } from './lib/productService';
-import {
-    fetchActiveShippingMethods,
-    getAllowedShippingMethodIds,
-    isMethodFreeShipping,
-} from './lib/shippingService';
+import { fetchActiveShippingMethods, getAllowedShippingMethodIds } from './lib/shippingService';
 import { useCart } from './hooks/useCart';
 import { useOrderSubmit } from './hooks/useOrderSubmit';
 import { useGA4PageView } from './hooks/useAnalytics';
@@ -32,6 +29,7 @@ import InquiryWidget from './components/InquiryWidget';
 // 非預渲染、訪客較少觸及的頁面 → 動態載入，縮小公開頁初始 bundle
 const PaymentConfirmPage = lazy(() => import('./pages/PaymentConfirmPage'));
 const PaymentCancelPage = lazy(() => import('./pages/PaymentCancelPage'));
+const CardPaymentResultPage = lazy(() => import('./pages/CardPaymentResultPage'));
 const TrackOrderPage = lazy(() => import('./pages/TrackOrderPage'));
 
 // 後台（/admin/*）：一般訪客永遠不會載入，獨立成 chunk
@@ -82,7 +80,6 @@ function App() {
         pickupTime: '',
         // 不在此預設 needProof：由 CustomerInfo 依購物車內容動態決定
     });
-    const [shippingCost, setShippingCost] = useState(60);
     const [shippingMethods, setShippingMethods] = useState([]);
 
     const [showScrollTop, setShowScrollTop] = useState(false);
@@ -94,7 +91,7 @@ function App() {
     }, []);
 
     const { cart, setCart, handleAddToCart, handleDeleteItem } = useCart();
-    const { submitOrder, isSubmitting, successData, clearSuccessData } = useOrderSubmit();
+    const { submitOrder, isSubmitting, redirecting, successData, clearSuccessData } = useOrderSubmit();
 
     useEffect(() => {
         let cancelled = false;
@@ -112,12 +109,7 @@ function App() {
         async function loadShipping() {
             try {
                 const methods = await fetchActiveShippingMethods();
-                if (!cancelled) {
-                    setShippingMethods(methods);
-                    // 預設第一筆若為 store 60，沿用；否則同步初始 shippingCost
-                    const initial = methods.find(m => m.id === 'store') || methods[0];
-                    if (initial) setShippingCost(initial.price);
-                }
+                if (!cancelled) setShippingMethods(methods);
             } catch (error) {
                 console.error('Failed to load shipping methods:', error);
             }
@@ -127,50 +119,47 @@ function App() {
         return () => { cancelled = true; };
     }, []);
 
-    const itemsTotal = cart.reduce((sum, i) => sum + i.price, 0);
-
-    // 依購物車內所有商品的 allowedShippingMethods 取交集；cart 為空回傳 null（不限制）
-    const allowedShippingIds = useMemo(
-        () => getAllowedShippingMethodIds(cart, products),
+    // 購物車存在客人的瀏覽器裡，售價可能已經調整：結帳一律使用以目前售價重新計價的內容
+    const { items: checkoutCart, priceChanged, unavailable, needsEdit } = useMemo(
+        () => refreshCart(cart, products),
         [cart, products]
     );
 
-    // 當前選擇的物流物件 + 該物流的免運門檻
-    const currentMethod = shippingMethods.find(m => m.id === customer.shippingMethod) || null;
-    const freeShippingThreshold = currentMethod?.free_shipping_threshold ?? null;
-    const isFreeShipping = isMethodFreeShipping(currentMethod, itemsTotal);
-    const finalShippingCost = isFreeShipping ? 0 : shippingCost;
+    // 沒有商品資料就無法確認目前的售價，不可以結帳
+    const catalogue = isLoading ? 'loading' : (productsError || products.length === 0 ? 'failed' : 'ready');
 
-    // 若購物車交集導致目前選的物流被禁用，自動切到第一個允許的選項
+    // 依購物車內所有商品的 allowedShippingMethods 取交集；cart 為空回傳 null（不限制）
+    const allowedShippingIds = useMemo(
+        () => getAllowedShippingMethodIds(checkoutCart, products),
+        [checkoutCart, products]
+    );
+
+    // 目前選擇的運送方式（運費、免運門檻都由它決定）
+    const currentMethod = shippingMethods.find(m => m.id === customer.shippingMethod) || null;
+
+    // 目前選的運送方式若已停用、或不適用於購物車內的商品，自動切到第一個可用的選項
     useEffect(() => {
-        if (!shippingMethods.length) return;
-        if (!allowedShippingIds || allowedShippingIds.length === 0) return;
-        if (allowedShippingIds.includes(customer.shippingMethod)) return;
-        const fallback = shippingMethods.find(m => allowedShippingIds.includes(m.id));
-        if (fallback) {
-            setCustomer(prev => ({ ...prev, shippingMethod: fallback.id }));
-            setShippingCost(fallback.price);
-        }
+        const usable = shippingMethods.filter(m => !allowedShippingIds || allowedShippingIds.includes(m.id));
+        if (usable.length === 0 || usable.some(m => m.id === customer.shippingMethod)) return;
+        setCustomer(prev => ({ ...prev, shippingMethod: usable[0].id }));
     }, [allowedShippingIds, shippingMethods, customer.shippingMethod]);
 
     const handleCustomerChange = (field, value) => {
         setCustomer(prev => ({ ...prev, [field]: value }));
     };
 
-    const handleSubmit = ({ paymentMethod, ...couponData }) => {
+    const handleSubmit = ({ paymentMethod, coupon }) => {
+        const orderedIds = new Set(checkoutCart.map(item => item._id));
         submitOrder({
-            cart,
+            cart: checkoutCart,
             customer,
-            itemsTotal,
-            finalShippingCost,
-            isFreeShipping,
-            shippingCost,
-            freeShippingThreshold,
             products,
-            couponData,
+            shippingMethod: currentMethod,
+            coupon,
             paymentMethod,
             onSuccess: () => {
-                setCart([]);
+                // 只移除這次訂購的品項：訂單處理中的幾秒內，客人可能又加入了別的商品
+                setCart(current => current.filter(item => !orderedIds.has(item._id)));
                 setCustomer(prev => ({
                     ...prev,
                     name: '',
@@ -185,6 +174,7 @@ function App() {
                     pickupLocation: '',
                     pickupTime: '',
                     pickupDate: '',
+                    needProof: undefined, // 下一張訂單重新選擇是否需要對稿
                 }));
                 try { sessionStorage.removeItem('bcs_cvs_store'); } catch { /* noop */ }
             },
@@ -215,19 +205,20 @@ function App() {
                 } />
                 <Route path="/store/cart" element={
                     <Cart
-                        cart={cart}
+                        cart={checkoutCart}
                         products={products}
+                        catalogue={catalogue}
                         customer={customer}
-                        shippingCost={finalShippingCost}
                         onUpdateItem={(item) => handleAddToCart(item, products)}
                         onDelete={handleDeleteItem}
                         onCustomerChange={handleCustomerChange}
-                        onShippingCostChange={setShippingCost}
                         onSubmit={handleSubmit}
                         isSubmitting={isSubmitting}
-                        isFreeShipping={isFreeShipping}
-                        freeShippingThreshold={freeShippingThreshold}
-                        itemsTotal={itemsTotal}
+                        redirecting={redirecting}
+                        priceChanged={priceChanged}
+                        unavailableItems={unavailable}
+                        needsEdit={needsEdit}
+                        shippingMethod={currentMethod}
                         shippingMethods={shippingMethods}
                         allowedShippingIds={allowedShippingIds}
                     />
@@ -241,6 +232,7 @@ function App() {
                             estimatedDate={successData.estimatedDate}
                             totalAmount={successData.totalAmount}
                             paymentMethod={successData.paymentMethod}
+                            paymentError={successData.paymentError}
                             hasLateUpload={successData.hasLateUpload}
                             onHome={() => {
                                 clearSuccessData();
@@ -255,6 +247,9 @@ function App() {
                 {/* LINE Pay 付款結果頁 */}
                 <Route path="/store/payment/confirm" element={<PaymentConfirmPage />} />
                 <Route path="/store/payment/cancel" element={<PaymentCancelPage />} />
+
+                {/* 信用卡（綠界）付款結果頁：從綠界付款頁返回時顯示，也可在此重新付款 */}
+                <Route path="/store/payment/result" element={<CardPaymentResultPage />} />
 
                 {/* 物流追蹤（從通知信件連結進入） */}
                 <Route path="/store/track" element={<TrackOrderPage />} />

@@ -4,6 +4,7 @@ import { Input } from './ui/Input';
 import { Select } from './ui/Select';
 import { TAIWAN_DATA } from '../lib/taiwanData';
 import { Store, Calendar, MapPin } from 'lucide-react';
+import { isCustomerEmail } from '../lib/customerEmail';
 import { calculateLeadDays, getEstimatedShipDate } from '../lib/utils';
 import ShippingMethodSelector from './ShippingMethodSelector';
 import ProofSelector from './ProofSelector';
@@ -22,8 +23,6 @@ const CVS_BRAND_LABEL = Object.fromEntries(CVS_BRAND_OPTIONS.map(o => [o.value, 
 export default function CustomerInfo({
     data,
     onChange,
-    onShippingCostChange,
-    isFreeShipping,
     totalQuantity,
     proofItems = [],
     products = [],
@@ -45,15 +44,11 @@ export default function CustomerInfo({
     const processingDays = calculateLeadDays(totalQuantity);
     const formattedShipDate = getEstimatedShipDate(processingDays).replace(/-/g, '/');
 
-    // 同步 needProof：購物車有客製商品時預設 'yes'，純現貨時強制 'no'
+    // 購物車有需要對稿的商品、而客人還沒有選擇時，預設為「需要對稿」。
+    // 沒有這類商品時不可以寫入 'no'：商品資料載入完成前也會走到這裡，之後就變成預設「不需對稿」；
+    // 這種訂單由 placeOrder 記為 'na'，不需要在這裡處理。
     useEffect(() => {
-        if (showProof) {
-            if (data.needProof !== 'yes' && data.needProof !== 'no') {
-                onChange('needProof', 'yes');
-            }
-        } else if (data.needProof !== 'no') {
-            onChange('needProof', 'no');
-        }
+        if (showProof && data.needProof !== 'yes' && data.needProof !== 'no') onChange('needProof', 'yes');
     }, [showProof, data.needProof, onChange]);
 
     // 同步 city/district from parent
@@ -70,20 +65,14 @@ export default function CustomerInfo({
         const store = onConsumePendingStore();
         if (!store) return;
         onChange('shippingMethod', 'store');
-        // 依當前 DB 設定取 store 物流費用（找不到則 fallback 60）
-        const storeMethod = shippingMethods.find(m => m.id === 'store');
-        onShippingCostChange?.(storeMethod?.price ?? 60);
         onChange('cvsStoreId', store.cvsStoreId);
         onChange('cvsStoreName', store.cvsStoreName);
         onChange('cvsStoreAddress', store.cvsStoreAddress);
         onChange('cvsStoreBrand', store.cvsStoreBrand);
         if (store.cvsStoreBrand) setCvsBrand(store.cvsStoreBrand);
-    }, [pendingStore, onConsumePendingStore, onChange, onShippingCostChange, shippingMethods]);
+    }, [pendingStore, onConsumePendingStore, onChange]);
 
-    const handleMethodChange = (methodId, methodPrice) => {
-        onChange('shippingMethod', methodId);
-        onShippingCostChange?.(methodPrice);
-    };
+    const handleMethodChange = (methodId) => onChange('shippingMethod', methodId);
 
     const handleCityChange = (e) => {
         const newCity = e.target.value;
@@ -106,7 +95,7 @@ export default function CustomerInfo({
         }
         if (id === 'email') {
             if (!value) return MESSAGES.VALIDATION.EMAIL_REQUIRED;
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return MESSAGES.VALIDATION.EMAIL_FORMAT;
+            if (!isCustomerEmail(value)) return MESSAGES.VALIDATION.EMAIL_FORMAT;
         }
         if (id === 'zipCode') {
             if (!value) return MESSAGES.VALIDATION.ZIPCODE_REQUIRED;
@@ -142,7 +131,7 @@ export default function CustomerInfo({
                     <div>
                         <span className="font-bold">預計出貨日期：{formattedShipDate} </span>
                         <span className="text-xs block text-blue-600 mt-1">
-                            (匯款後約 {processingDays} 個工作天出貨，數量 {totalQuantity} 個)
+                            (付款完成後約 {processingDays} 個工作天出貨，數量 {totalQuantity} 個)
                         </span>
                     </div>
                 </div>
@@ -331,7 +320,7 @@ export default function CustomerInfo({
                         id="email"
                         label="Email (必填)"
                         type="email"
-                        placeholder="接收訂單確認信與匯款資訊"
+                        placeholder="接收訂單確認信與付款通知"
                         value={data.email}
                         onChange={handleChange}
                         className="md:col-span-2"

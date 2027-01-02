@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient';
-import { calculateKeychainPrice, calculateVariantPrice } from './pricing';
+import { getBasePrice, getPriceCalculator } from './productPricing.js';
 import { DEFAULT_ALLOWED_SHIPPING_METHODS } from './shippingService';
 
 // TODO: Legacy fallback — 當 Supabase 內所有商品的 config_schema 與 pricing_logic 均已填妥後，
@@ -34,18 +34,10 @@ function transformProduct(dbProduct) {
             return field;
         });
 
-        const safeBasePrice = parseInt(dbProduct.sale_price || dbProduct.price || 0, 10);
+        const safeBasePrice = getBasePrice(dbProduct);
 
-        // Determine Pricing Logic
-        let calculatePrice = (config, qty) => (safeBasePrice * (qty || 0)); // Default simple
-        if (dbProduct.pricing_logic?.type === 'keychain') {
-            calculatePrice = calculateKeychainPrice;
-        } else if (dbProduct.pricing_logic?.type === 'variant') {
-            // Ensure we pass the safe numeric base price
-            calculatePrice = (config, qty) => calculateVariantPrice(safeBasePrice, config, qty, dbProduct.pricing_logic);
-        } else if (staticConfig && staticConfig.calculatePrice) {
-            calculatePrice = staticConfig.calculatePrice; // Fallback to static logic if not in DB yet
-        }
+        // 計價規則與後端付款前核對共用同一份邏輯（src/lib/productPricing.js），不可在此另寫一套
+        const calculatePrice = getPriceCalculator(dbProduct, staticConfig);
 
         return {
             id: dbProduct.id,
@@ -183,14 +175,4 @@ export async function fetchProductBySlug(slug) {
 
     if (error || !data) return null;
     return transformProduct(data);
-}
-
-// Helper to replace the old getProductLabel
-export function getProductLabel(products, productId, fieldName, value) {
-    const product = products.find(p => p.id === productId);
-    if (!product) return value;
-
-    const field = product.fields?.find(f => f.name === fieldName);
-    const option = field?.options?.find(o => o.value === value);
-    return option ? option.label : value;
 }

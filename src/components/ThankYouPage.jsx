@@ -1,13 +1,20 @@
 
-import { CheckCircle, Home, FileText, Mail, Smartphone, AlertTriangle, Truck } from 'lucide-react';
+import { CheckCircle, Clock, Home, FileText, Mail, AlertTriangle, Truck } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Button } from './ui/Button';
 import { formatCurrency } from '../lib/pricing';
-import { PAYMENT_METHODS } from '../lib/paymentService';
+import { pendingPaymentRoute } from '../lib/checkoutFlow';
+import { PAYMENT_METHODS, getPaymentMethodLabel, isOnlinePayment } from '../lib/paymentService';
 import BankTransferDetails from './BankTransferDetails';
+import LinePayRetry from './LinePayRetry';
 import LogisticsTracking from './LogisticsTracking';
 
-export default function ThankYouPage({ orderId, receipt, needProof, onHome, estimatedDate, totalAmount, paymentMethod, hasLateUpload = false }) {
-    const isLinePay = paymentMethod === PAYMENT_METHODS.LINE_PAY;
+export default function ThankYouPage({ orderId, receipt, needProof, onHome, estimatedDate, totalAmount, paymentMethod, paymentError = null, hasLateUpload = false }) {
+    // 線上付款成功的客人會回到各自的付款結果頁，不會來到這裡。
+    // 選了線上付款卻看到這一頁，代表訂單成立了、但付款頁沒有開啟成功 —— 絕對不可以顯示成已付款。
+    const awaitingOnlinePayment = isOnlinePayment(paymentMethod);
+    // 優惠碼全額折抵：沒有款項要付，不可以請客人匯款
+    const nothingToPay = !awaitingOnlinePayment && Number(totalAmount) < 1;
 
     return (
         <div className="min-h-screen bg-store-50 flex flex-col items-center justify-center p-4">
@@ -15,11 +22,11 @@ export default function ThankYouPage({ orderId, receipt, needProof, onHome, esti
 
                 {/* Header Section */}
                 <div className="text-center space-y-4">
-                    <div className="w-20 h-20 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto">
-                        <CheckCircle size={40} strokeWidth={3} />
+                    <div className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto ${awaitingOnlinePayment ? 'bg-yellow-100 text-yellow-600' : 'bg-green-100 text-green-600'}`}>
+                        {awaitingOnlinePayment ? <Clock size={40} strokeWidth={3} /> : <CheckCircle size={40} strokeWidth={3} />}
                     </div>
                     <h2 className="text-2xl font-serif font-bold text-bcs-black">
-                        感謝您的訂購！
+                        {awaitingOnlinePayment ? '訂單已成立，尚未完成付款' : '感謝您的訂購！'}
                     </h2>
 
                     {/* Email Notice */}
@@ -42,9 +49,7 @@ export default function ThankYouPage({ orderId, receipt, needProof, onHome, esti
                         )}
                         <div className="flex justify-between border-b border-bcs-border pb-2">
                             <span className="text-sm">付款方式</span>
-                            <span className="font-bold inline-flex items-center gap-1">
-                                {isLinePay ? <><Smartphone size={14} className="text-green-600" /> LINE Pay</> : '銀行轉帳'}
-                            </span>
+                            <span className="font-bold">{getPaymentMethodLabel(paymentMethod)}</span>
                         </div>
                         <div className="flex justify-between pt-1">
                             <span className="text-sm font-bold text-bcs-black">應付金額</span>
@@ -71,23 +76,37 @@ export default function ThankYouPage({ orderId, receipt, needProof, onHome, esti
                         下一步該怎麼做？
                     </h3>
 
-                    {isLinePay ? (
-                        <div className="space-y-3 text-sm text-bcs-black">
-                            <p className="flex gap-2">
-                                <span className="bg-green-100 text-green-800 w-5 h-5 flex items-center justify-center rounded-full text-xs font-bold shrink-0">✓</span>
-                                <span>您已完成 <span className="font-bold text-green-600">LINE Pay</span> 付款，我們已收到款項。</span>
+                    {awaitingOnlinePayment ? (
+                        <div className="space-y-4 text-sm leading-relaxed text-bcs-black">
+                            {paymentError && (
+                                <p role="alert" className="rounded-lg border border-yellow-300 bg-yellow-50 p-3 text-yellow-900">{paymentError}</p>
+                            )}
+                            <p>
+                                訂單已經為您保留，<span className="font-bold">不需要重新下單</span>。
+                                完成付款後，我們才會開始安排{needProof === 'yes' ? '對稿、' : ''}製作與出貨。
                             </p>
-                            <p className="flex gap-2">
-                                <span className="bg-store-100 text-bcs-black w-5 h-5 flex items-center justify-center rounded-full text-xs font-bold shrink-0">1</span>
-                                <span>
-                                    {needProof === 'yes'
-                                        ? '設計師將盡快製作示意圖與您確認，確認無誤即開始製作。'
-                                        : '我們將立即安排製作與出貨。'}
-                                </span>
+                            {paymentMethod === PAYMENT_METHODS.LINE_PAY ? (
+                                <LinePayRetry order={{ orderId, receipt, totalAmount }} />
+                            ) : (
+                                <Link
+                                    to={pendingPaymentRoute({ orderId, paymentMethod })}
+                                    className="inline-flex w-full items-center justify-center rounded-md bg-store-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-store-700"
+                                >
+                                    查看付款狀態／繼續付款
+                                </Link>
+                            )}
+                            <p>
+                                如果一直無法付款，請點擊下方<span className="font-bold text-green-600">「加入官方 LINE」</span>與我們聯繫，並提供訂單編號。
                             </p>
-                            <p className="flex gap-2">
-                                <span className="bg-store-100 text-bcs-black w-5 h-5 flex items-center justify-center rounded-full text-xs font-bold shrink-0">2</span>
-                                <span>若有任何疑問，請點擊下方<span className="font-bold text-green-600">「加入官方 LINE」</span>與我們聯繫。</span>
+                        </div>
+                    ) : nothingToPay ? (
+                        <div className="space-y-4 text-sm leading-relaxed text-bcs-black">
+                            <p>這張訂單的應付金額是 <span className="font-bold">0 元，不需要付款</span>。</p>
+                            <p>
+                                {needProof === 'yes'
+                                    ? '設計師會先製作示意圖與您確認，確認無誤後即開始製作。'
+                                    : '我們會盡快為您安排製作與出貨。'}
+                                如有任何問題，請點擊下方<span className="font-bold text-green-600">「加入官方 LINE」</span>並提供訂單編號。
                             </p>
                         </div>
                     ) : needProof === 'yes' ? (
@@ -131,14 +150,16 @@ export default function ThankYouPage({ orderId, receipt, needProof, onHome, esti
                     )}
                 </div>
 
-                {/* Logistics Tracking */}
-                <div className="space-y-3 border-t border-bcs-border pt-6">
-                    <h3 className="font-bold text-bcs-black flex items-center gap-2">
-                        <Truck size={20} className="text-bcs-muted" />
-                        物流追蹤
-                    </h3>
-                    <LogisticsTracking orderId={orderId} />
-                </div>
+                {/* Logistics Tracking（線上付款尚未完成時還沒有物流可以追蹤） */}
+                {!awaitingOnlinePayment && (
+                    <div className="space-y-3 border-t border-bcs-border pt-6">
+                        <h3 className="font-bold text-bcs-black flex items-center gap-2">
+                            <Truck size={20} className="text-bcs-muted" />
+                            物流追蹤
+                        </h3>
+                        <LogisticsTracking orderId={orderId} paid={nothingToPay} />
+                    </div>
+                )}
 
                 {/* Call to Action: LINE */}
                 <div className="text-center space-y-4">

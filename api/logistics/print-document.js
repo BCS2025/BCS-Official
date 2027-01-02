@@ -29,7 +29,7 @@ export default async function handler(req, res) {
         const supabase = getSupabaseAdmin();
         const { data: order, error } = await supabase
             .from('orders')
-            .select('order_id, logistics_id, logistics_sub_type, payment_no')
+            .select('order_id, logistics_id, logistics_sub_type, payment_no, shipment_no')
             .eq('order_id', orderId)
             .maybeSingle();
         if (error) throw error;
@@ -45,15 +45,23 @@ export default async function handler(req, res) {
             if (!order.payment_no) {
                 return res.status(409).send('C2C 賣貨便缺少 CVSPaymentNo，無法列印（請檢查建單回應）');
             }
+            const params = { AllPayLogisticsID: order.logistics_id, CVSPaymentNo: order.payment_no };
+            if (subType === 'UNIMARTC2C') {
+                // 7-11 一定要帶驗證碼，少了綠界只會回空白頁。
+                // 建單時存的交貨便代碼（shipment_no）＝寄貨編號＋驗證碼
+                const shipmentNo = String(order.shipment_no || '');
+                const validationNo = shipmentNo.startsWith(order.payment_no) ? shipmentNo.slice(order.payment_no.length) : '';
+                if (!validationNo) {
+                    return res.status(409).send('缺少 7-11 交貨便的驗證碼，無法列印。請改到綠界廠商後台的物流管理列印');
+                }
+                params.CVSValidationNo = validationNo;
+            }
             actionUrl = `${env.baseUrl}${C2C_PRINT_PATH[subType]}`;
-            payload = buildPayload({
-                AllPayLogisticsID: order.logistics_id,
-                CVSPaymentNo: order.payment_no,
-            });
+            payload = buildPayload(params);
         } else if (subType === 'TCAT' || subType === 'POST' || ['UNIMART', 'FAMI', 'HILIFE'].includes(subType)) {
             actionUrl = `${env.baseUrl}/helper/printTradeDocument`;
             payload = buildPayload({
-                AllPayLogisticsIDs: order.logistics_id,
+                AllPayLogisticsID: order.logistics_id,
             });
         } else {
             return res.status(400).send(`不支援的物流類型：${subType}`);

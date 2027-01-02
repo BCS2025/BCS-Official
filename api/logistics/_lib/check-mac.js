@@ -36,10 +36,10 @@ export function generateCheckMacValue(params, hashKey, hashIv, method = 'md5') {
 }
 
 export function verifyCheckMacValue(params, hashKey, hashIv, method = 'md5') {
-    const received = String(params.CheckMacValue || '');
-    const calculated = generateCheckMacValue(params, hashKey, hashIv, method);
-    if (received.length !== calculated.length) return false;
-    return crypto.timingSafeEqual(Buffer.from(received), Buffer.from(calculated));
+    const received = Buffer.from(String(params.CheckMacValue || ''));
+    const calculated = Buffer.from(generateCheckMacValue(params, hashKey, hashIv, method));
+    // 長度要比「位元組」：同樣 32 個字、但含中文的內容位元組數不同，timingSafeEqual 會直接丟例外
+    return received.length === calculated.length && crypto.timingSafeEqual(received, calculated);
 }
 
 export function getLogisticsEnv() {

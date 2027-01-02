@@ -137,3 +137,38 @@ dist
 
 # Claude Code worktrees（分身工作區，不該被主 repo 追蹤）
 .claude/worktrees/
+
+# ---- 以下為本專案補充（2026-12-29，搭配金流上線）----
+
+# 環境變數檔一律不進版本庫：除了上面列出的檔名，.env.production、.env.preview、
+# .env.staging 等任何變體也擋掉（正式金流金鑰只該存在 Vercel），只保留範例檔。
+.env.*
+!.env.example
+!.env.*.example
+
+# 資料庫密碼與備份：內容是正式資料，絕對不可進公開儲存庫
+.backup-*password*
+*.local.txt
+/backups/
+*.dump
+
+# Vercel CLI 的本機資料（vercel link／vercel env pull 產生，內含專案 ID，可能含拉下來的環境變數）
+.vercel/
+
+# Claude Code 的個人本機設定（個人權限允許清單，不是專案共用設定）
+.claude/settings.local.json
+
+# 作業系統產生的雜訊
+.DS_Store
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# 編輯器產生的雜訊
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.suo
+*.sw?
+*~

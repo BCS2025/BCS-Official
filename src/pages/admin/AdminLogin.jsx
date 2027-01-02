@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { loginErrorMessage } from '../../lib/adminOrderView';
 import { supabase } from '../../lib/supabaseClient';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
@@ -17,20 +18,19 @@ export const AdminLogin = () => {
         setError(null);
 
         try {
-            const { data, error } = await supabase.auth.signInWithPassword({
+            const { error } = await supabase.auth.signInWithPassword({
                 email,
                 password,
             });
 
             if (error) throw error;
 
-            console.log('Login successful:', data);
             // Auth state changes will be picked up by AdminLayout's listener
             navigate('/admin');
 
         } catch (err) {
             console.error('Login error:', err);
-            setError(err.message || '登入失敗，請檢查帳號密碼');
+            setError(loginErrorMessage(err));
         } finally {
             setLoading(false);
         }

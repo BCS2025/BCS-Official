@@ -73,7 +73,15 @@ GAS Webhook → Email + Line 通知
 
 ### ADR-002：金流系統設計（現在建架構，未來加 ECPay）
 
-**Status:** Accepted  
+**Status:** Accepted，已實作（LINE Pay 2026-04、綠界信用卡 Phase 7）  
+
+> **實際做法與下方當初的草案有差異，以這裡為準：**
+> - 前端仍只有 `src/lib/paymentService.js` 一個金流入口；它只負責呼叫後端與送出付款表單，不含任何金鑰，也不能決定訂單是否已付款。
+> - 後端：信用卡是 `/api/ecpay`（以 `?action=` 區分），LINE Pay 是 `/api/linepay/*`，匯款資訊是 `/api/payment/bank-transfer`。沒有草案中的 `/api/payment-callback` 與 `handlePaymentCallback`。
+> - `payment_method` 的值是 `bank_transfer`／`line_pay`／`credit_card`；`payment_status` 另有 `refunded`／`partial_refunded`。
+> - 付款前由伺服器重算金額（`api/_lib/order-amount.js`），不採用瀏覽器寫入的總額。
+> - 上線與維運：`docs/ECPAY_CREDIT_CARD_SETUP.md`、`docs/LINE_PAY_SETUP.md`。
+
 **問題：** 現階段無第三方金流，但 1 年後可能加入。如何避免屆時大幅改動？
 
 **決策：現在就建立 `paymentService.js` 抽象層，用介面隔離實作**
@@ -568,6 +576,55 @@ CREATE POLICY "admin write" ON forge_portfolio FOR ALL USING (auth.role() = 'aut
 
 ---
 
+### Phase 7：綠界信用卡付款（AIO 信用卡一次付清）＋金流資安強化
+
+**動機：** 綠界信用卡收款於 2026-12-28 審核通過。販創所結帳新增信用卡，並修補盤點時發現的金流資安問題。
+
+**範圍決策：**
+- 只做**一次付清**；不做分期、定期定額、自動退刷（退刷在綠界廠商後台操作，官網後台記錄）
+- 上線步驟、日常操作、告警對照集中在 `docs/ECPAY_CREDIT_CARD_SETUP.md`，這裡只追蹤進度
+
+#### Phase 7.0 — 後端
+- [x] `api/ecpay.js`：設定、核對金額、建立付款、付款通知、導回、狀態、GAS 查證、後台核對與退款紀錄（Hobby 方案 12 個 Function 已用滿，集中在一支）
+- [x] `api/_lib/ecpay-payment.js`（檢查碼、表單、查詢）、`ecpay-settle.js`（入帳規則，四個入口共用）
+- [x] `api/_lib/order-amount.js`：以資料庫售價、優惠碼、運費重算金額；LINE Pay 一併套用
+- [x] LINE Pay：交易編號綁定訂單、結果不明時不重複收款、正式站拒絕沙盒設定、退款先保留狀態再呼叫
+- [x] 先前的刷卡還沒有結果時，暫停同一張訂單重新付款（異常紀錄存在期間有效；入帳後自動清除，店主刪除紀錄＝放行）
+- [x] 訂單上的品名與實際計價的商品不同時，照常收款並提醒店主（`payment_item_mismatch`）
+- [x] 付款後自動建立物流單：修正綠界成功代碼（300／2001）被當成失敗、品名過長被退件；物流狀態通知寫入失敗時不回 `1|OK`，讓綠界重送
+
+#### Phase 7.1 — 前台
+- [x] 結帳頁付款方式改由伺服器回報（開關關閉或設定錯誤時不顯示信用卡）
+- [x] `/store/payment/result` 付款結果頁、付款中斷後以同一張訂單重新付款
+- [x] 服務條款與退換貨政策補上信用卡條文
+- [x] 送出訂單：斷線時用同一組編號重送，不會產生兩張訂單；結果不明時請客人用同一張訂單再試
+- [x] 結帳前依最新商品資料重新計價；售價調整、選項移除、商品下架、客製化檔案遺失都會先提醒並擋下
+- [x] 兩個分頁同時開著購物車：內容同步，不會互相覆蓋，也不會重複下單
+
+#### Phase 7.2 — 後台
+- [x] 訂單詳情「金流資訊」：核對金額、向綠界核對付款、記錄退款
+- [x] 訂單更新加上「資料已被更新」檢查，避免蓋掉剛入帳的付款狀態
+- [x] 「通知失敗與異常記錄」頁加上每種告警的處理說明
+
+#### Phase 7.3 — GAS 與資料庫
+- [x] GAS V8：新訂單／付款／退款／物流通知與金流告警都先向官網查證，內容採用官網紀錄並跳脫 HTML；LINE 推播失敗改寄信；匿名提醒限流
+- [x] `supabase/migrations/20261229_payment_hardening.sql`：公開新增訂單的欄位限制、訂單編號唯一
+
+#### Phase 7.4 — 驗證（2026-12-30）
+- [x] 自動測試、lint、正式模式建置（含預渲染）、前端產出金鑰掃描
+- [x] 在本機以模擬的綠界／LINE Pay／Supabase 走完結帳、付款、取消、重新付款、退款、物流通知與偽造通知
+- [ ] 真實刷卡（上線步驟 7）：綠界的正式付款頁、伺服器通知與 GAS 線上版本只能在正式站確認
+
+#### Phase 7.5 — 上線（**需使用者手動執行，步驟見 `docs/ECPAY_CREDIT_CARD_SETUP.md` 第四節**）
+- [ ] **使用者：** Supabase 執行 migration
+- [ ] **使用者：** Vercel 填正式金鑰（開關先關閉），確認 `LINE_PAY_API_BASE` 是正式網址
+- [ ] **使用者：** 合併並部署（離峰）
+- [ ] **使用者：** 更新 GAS 腳本（一定要在部署之後）
+- [ ] **使用者：** `ECPAY_PAYMENT_ENABLED=true` 並重新部署
+- [ ] **使用者：** 實際刷一筆自取訂單並退款
+
+---
+
 ## 7. 檔案結構變更
 
 ```
@@ -619,28 +676,101 @@ ECPAY_LOGISTICS_BASE_URL    (測試: https://logistics-stage.ecpay.com.tw / 正�
 VITE_LOGISTICS_REPLY_URL    (前端 callback 接點，例如 https://bcs.tw/api/logistics/select-store-callback)
 ```
 
-**未來加入 ECPay 金流時需新增：**
+**Phase 7 綠界信用卡需新增（後端用；填法見 `docs/ECPAY_CREDIT_CARD_SETUP.md` 第三節）：**
 ```
+ECPAY_PAYMENT_ENABLED            (true 才開放刷卡)
 ECPAY_PAYMENT_MERCHANT_ID
 ECPAY_PAYMENT_HASH_KEY
 ECPAY_PAYMENT_HASH_IV
-ECPAY_PAYMENT_RETURN_URL
+ECPAY_PAYMENT_BASE_URL           (測試: https://payment-stage.ecpay.com.tw / 正式: https://payment.ecpay.com.tw)
+ECPAY_PAYMENT_CALLBACK_BASE_URL  (正式站的付款通知主機，填 .vercel.app 網域)
 ```
 
 ---
 
 ## 附錄：GAS Webhook Payload 格式規範
 
-### 訂單通知（現有，source 新增）
+> 以 `google_script_v2.js` 為準。Webhook 網址是公開的，任何人都能呼叫，所以有 `receipt` 的通知，GAS 會先向官網 `/api/ecpay?action=verify` 查證，查證不過就不寄信給客人。
+
+### 訂單通知（沒有 `type`）
 ```json
 {
-  "type": "order",
-  "source": "store",
-  "orderId": "BCS-XXXXXX",
-  "customerName": "...",
-  "total": 999
+  "orderId": "ORD-000000",
+  "receipt": "訂單憑證（orders.id，UUID）",
+  "totalAmount": 999,
+  "paymentMethod": "bank_transfer | line_pay | credit_card",
+  "customer": { "name": "...", "email": "...", "phone": "...", "shippingMethod": "..." },
+  "items": []
 }
 ```
+
+### 線上付款成功
+```json
+{
+  "type": "payment_confirmed",
+  "orderId": "ORD-000000",
+  "receipt": "...",
+  "totalAmount": 999,
+  "paymentMethod": "line_pay | credit_card",
+  "transactionId": "...",
+  "paidAt": "ISO 8601",
+  "customer": {},
+  "items": [],
+  "test": true
+}
+```
+`test` 只有測試環境的付款才會出現。
+
+### 退款
+```json
+{
+  "type": "payment_refunded",
+  "orderId": "ORD-000000",
+  "receipt": "...",
+  "paymentMethod": "line_pay | credit_card",
+  "refundAmount": 999,
+  "isFull": true,
+  "refundedBy": "後台帳號",
+  "refundTransactionId": null,
+  "customer": {}
+}
+```
+
+### 物流狀態
+```json
+{
+  "type": "logistics_status",
+  "source": "store",
+  "orderId": "ORD-000000",
+  "receipt": "...",
+  "logisticsId": "...",
+  "subType": "UNIMARTC2C",
+  "shipmentNo": "...",
+  "paymentNo": "...",
+  "rtnCode": "...",
+  "rtnMsg": "...",
+  "storeName": "...",
+  "storeAddress": "...",
+  "customer": { "name": "...", "phone": "...", "email": "..." },
+  "ts": "ISO 8601"
+}
+```
+
+### 店主告警（只通知店主）
+```json
+{ "type": "system_alert", "message": "...", "alertToken": "一次性查證碼（UUID，選填）" }
+```
+`alertToken` 只有官網後端送出的告警才有，同時存在 `notification_failures` 的紀錄裡，10 分鐘內有效。沒有或查證不過的提醒會附上「沒有身分驗證」的警語，並且每小時最多 20 則。
+
+### GAS 向官網查證（`POST /api/ecpay?action=verify`）
+- 訂單：送 `orderId`、`receipt`、`email`。通過時回覆 `orderId, recipientVerified, paymentMethod, paymentStatus, orderStatus, paid, totalAmount, transactionId, paidAt, refunds, test, customerName, items, logistics`，信件與 LINE 的內容一律用這份資料。
+- 告警：送 `alertToken`，回覆 `{ "alertVerified": true }` 或 404。
+
+### GAS 的回覆
+```json
+{ "status": "success | undelivered | error", "type": "...", "id": "...", "reason": "unverified | mail_failed | owner_alert_failed | throttled" }
+```
+伺服器送出的通知（付款、退款、物流、金流告警）會讀取這個回覆，沒有得到 `success` 就記進後台「通知失敗與異常記錄」。瀏覽器送出的通知（新訂單、報名、報價、詢問）受瀏覽器限制讀不到回覆，只有連線失敗時才會記錄。
 
 ### 課程報名通知（新增）
 ```json
