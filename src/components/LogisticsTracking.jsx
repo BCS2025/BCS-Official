@@ -33,6 +33,12 @@ function currentStepIndex(steps, subType, code) {
     return steps.findIndex((step) => step.key === milestone);
 }
 
+// 託運編號要等貨件交給物流商之後，伺服器才會提供（見 api/logistics/query-status.js）
+const SHIPMENT_NO_NOTES = {
+    before_shipping: '寄出後顯示',
+    withheld: '請參考出貨通知信，或透過官方 LINE 詢問',
+};
+
 function trackingUrl(brand, shipmentNo) {
     if (brand === 'UNIMARTC2C') return 'https://eservice.7-11.com.tw/E-Tracking/search.aspx';
     if (brand === 'FAMIC2C')    return 'https://family.map.com.tw/famiport/';
@@ -133,14 +139,17 @@ export default function LogisticsTracking({ orderId, paid = false }) {
 
     const steps = TIMELINES[family];
     const currentStep = currentStepIndex(steps, subType, order.logistics_status);
-    const link = trackingUrl(subType, order.shipment_no);
+    // 沒有託運編號就無法在物流商官網查詢，連結等編號出現再顯示
+    const link = order.shipment_no ? trackingUrl(subType, order.shipment_no) : null;
 
     return (
         <div className="space-y-4">
             <div className="text-sm text-bcs-black bg-store-50 border border-bcs-border rounded-md p-3 space-y-1">
                 <div className="font-bold">{brandLabel(subType)}</div>
                 <div className="text-xs text-bcs-muted">
-                    託運編號：<span className="font-mono">{order.shipment_no || order.logistics_id || '—'}</span>
+                    託運編號：{order.shipment_no
+                        ? <span className="font-mono">{order.shipment_no}</span>
+                        : (SHIPMENT_NO_NOTES[order.shipment_no_state] || '—')}
                 </div>
                 {family === 'cvs' && order.cvs_store_name && (
                     <div className="text-xs text-bcs-muted">
